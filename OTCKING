@@ -1,0 +1,1681 @@
+javascript:(()=>{
+
+/* =========================================================
+   OTC KING + 4 DIGIT VERIFICATION
+========================================================= */
+
+/* =========================
+   CLEAN OLD EVERYTHING
+========================= */
+document.getElementById("shadin-demo")?.remove();
+document.getElementById("shadin-demo-style")?.remove();
+
+document.getElementById("tsx")?.remove();
+document.getElementById("ov")?.remove();
+document.getElementById("bd")?.remove();
+document.getElementById("p")?.remove();
+document.getElementById("tsxStyle")?.remove();
+
+
+/* =========================================================
+   VERIFICATION POPUP STYLE
+========================================================= */
+
+const verifyStyle=document.createElement("style");
+verifyStyle.id="shadin-demo-style";
+
+verifyStyle.textContent=`
+
+#shadin-demo{
+  position:fixed;
+  inset:0;
+  z-index:2147483647;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:rgba(0,0,0,.72);
+  backdrop-filter:blur(4px);
+  -webkit-backdrop-filter:blur(4px);
+  font-family:Arial,sans-serif;
+}
+
+#shadin-demo .card{
+  position:relative;
+  width:280px;
+  padding:25px 22px 22px;
+  background:#18141d;
+  color:#fff;
+  border:1px solid #302936;
+  border-radius:20px;
+  text-align:center;
+  box-shadow:
+    0 20px 60px rgba(0,0,0,.7),
+    0 0 25px rgba(0,0,0,.25);
+  animation:shadinPop .4s cubic-bezier(.2,.8,.2,1);
+}
+
+#shadin-demo .telegram{
+  font-size:12px;
+  font-weight:600;
+  color:#888;
+  margin-bottom:15px;
+}
+
+#shadin-demo h2{
+  margin:5px 0 7px;
+  font-size:18px;
+  font-weight:700;
+}
+
+#shadin-demo p{
+  margin:0;
+  color:#777;
+  font-size:10px;
+}
+
+#shadin-demo .close{
+  position:absolute;
+  top:7px;
+  right:11px;
+  width:25px;
+  height:25px;
+  padding:0;
+  border:0;
+  outline:0;
+  background:transparent;
+  color:#777;
+  font-size:22px;
+  line-height:25px;
+  cursor:pointer;
+}
+
+#shadin-demo .close:hover{
+  color:#aaa;
+}
+
+#shadin-demo .inputs{
+  display:flex;
+  justify-content:center;
+  gap:8px;
+  margin:25px 0 16px;
+}
+
+#shadin-demo .inputs input{
+  width:40px;
+  height:42px;
+  padding:0;
+  background:#211d27;
+  border:1px solid #39333f;
+  border-radius:9px;
+  outline:none;
+  color:#fff;
+  text-align:center;
+  font-size:20px;
+  font-weight:600;
+  caret-color:#e7473f;
+  transition:
+    border-color .15s ease,
+    box-shadow .15s ease,
+    transform .15s ease;
+}
+
+#shadin-demo .inputs input:focus{
+  border-color:#e7473f;
+  box-shadow:0 0 10px rgba(231,71,63,.35);
+}
+
+#shadin-demo .inputs input.success{
+  border-color:#0faf59!important;
+  box-shadow:0 0 13px rgba(15,175,89,.55)!important;
+  color:#0faf59;
+  transform:scale(1.04);
+}
+
+#shadin-demo .message{
+  height:16px;
+  font-size:11px;
+  font-weight:600;
+  transition:opacity .2s ease;
+}
+
+#shadin-demo .card.shake{
+  animation:shadinShake .32s ease;
+}
+
+#shadin-demo .card.success{
+  box-shadow:
+    0 20px 60px rgba(0,0,0,.7),
+    0 0 30px rgba(15,175,89,.35);
+}
+
+#shadin-demo .card.hide{
+  animation:shadinHide .45s ease forwards;
+}
+
+@keyframes shadinPop{
+  0%{
+    opacity:0;
+    transform:scale(.72) translateY(12px);
+  }
+  100%{
+    opacity:1;
+    transform:scale(1) translateY(0);
+  }
+}
+
+@keyframes shadinShake{
+  0%,100%{transform:translateX(0)}
+  20%{transform:translateX(-8px)}
+  40%{transform:translateX(8px)}
+  60%{transform:translateX(-6px)}
+  80%{transform:translateX(5px)}
+}
+
+@keyframes shadinHide{
+  0%{
+    opacity:1;
+    transform:scale(1);
+  }
+  100%{
+    opacity:0;
+    transform:scale(1.12);
+  }
+}
+
+`;
+
+/* =========================
+   VERIFICATION POPUP
+========================= */
+
+document.head.appendChild(verifyStyle);
+
+const verifyPopup=document.createElement("div");
+verifyPopup.id="shadin-demo";
+
+verifyPopup.innerHTML=`
+
+<div class="card">
+
+  <button class="close" type="button">×</button>
+
+  <div class="telegram">
+    Telegram - @its_me_shadin
+  </div>
+
+  <h2>Let's verify your code</h2>
+
+  <p>Enter your 4-digit code.</p>
+
+  <div class="inputs">
+
+    <input
+      type="text"
+      maxlength="1"
+      inputmode="numeric"
+      autocomplete="off"
+    >
+
+    <input
+      type="text"
+      maxlength="1"
+      inputmode="numeric"
+      autocomplete="off"
+    >
+
+    <input
+      type="text"
+      maxlength="1"
+      inputmode="numeric"
+      autocomplete="off"
+    >
+
+    <input
+      type="text"
+      maxlength="1"
+      inputmode="numeric"
+      autocomplete="off"
+    >
+
+  </div>
+
+  <div class="message"></div>
+
+</div>
+
+`;
+
+document.body.appendChild(verifyPopup);
+
+
+/* =========================
+   VERIFICATION ELEMENTS
+========================= */
+
+const verifyCard=verifyPopup.querySelector(".card");
+const verifyClose=verifyPopup.querySelector(".close");
+const verifyMessage=verifyPopup.querySelector(".message");
+
+const verifyInputs=[
+  ...verifyPopup.querySelectorAll(".inputs input")
+];
+
+
+/* =========================================================
+   MAIN OTC KING
+   ONLY STARTS AFTER CORRECT CODE
+========================================================= */
+
+function startOtcKing(){
+
+  /* =========================
+     ACTIVE GUARD
+  ========================= */
+
+  if(window.__OTC_KING_ACTIVE__){
+    return console.warn(
+      "OTC KING already running."
+    );
+  }
+
+  window.__OTC_KING_ACTIVE__=1;
+
+
+  /* =========================
+     SETTINGS
+  ========================= */
+
+  const KEY="otc_king_settings_v11";
+  const DEF={
+    delaySec:0,
+    direction:"random"
+  };
+
+  let S={...DEF};
+
+  try{
+    S={
+      ...DEF,
+      ...JSON.parse(
+        localStorage.getItem(KEY)||"{}"
+      )
+    };
+  }catch{}
+
+  S.delaySec=Math.max(
+    0,
+    Math.min(
+      30,
+      +S.delaySec||0
+    )
+  );
+
+  if(!["up","down","random"].includes(S.direction)){
+    S.direction="random";
+  }
+
+
+  /* =========================
+     REMOVE OLD
+  ========================= */
+
+  document.getElementById("tsx")?.remove();
+  document.getElementById("ov")?.remove();
+  document.getElementById("bd")?.remove();
+  document.getElementById("p")?.remove();
+  document.getElementById("tsxStyle")?.remove();
+
+
+  /* =========================
+     CSS
+  ========================= */
+
+  const st=document.createElement("style");
+  st.id="tsxStyle";
+
+  st.textContent=`
+
+#tsx{
+  position:fixed;
+  z-index:2147483647;
+  left:16px;
+  top:50%;
+  transform:translateY(-50%);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:5px;
+  cursor:grab;
+  user-select:none;
+  -webkit-user-select:none;
+  touch-action:none;
+  filter:drop-shadow(0 4px 12px rgba(0,0,0,.92));
+}
+
+#tsx:active{
+  cursor:grabbing;
+  transform:translateY(-50%) scale(1.05);
+}
+
+#tsx .bot-badge{
+  position:relative;
+  width:60px;
+  height:60px;
+  border-radius:50%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:
+    radial-gradient(circle at 30% 22%, rgba(254,240,138,.25), transparent 55%),
+    radial-gradient(circle at 50% 60%, #2e1c05, #090703 80%);
+  border:2px solid #facc15;
+  box-shadow:
+    0 0 16px rgba(250,204,21,.75),
+    0 0 32px rgba(168,85,247,.25),
+    inset 0 0 14px rgba(250,204,21,.35);
+  animation:tsxFloat 2.5s ease-in-out infinite, tsxAuraPulse 2.5s ease-in-out infinite;
+  pointer-events:none;
+  overflow:visible;
+}
+
+#tsx .bot-badge::before{
+  content:"";
+  position:absolute;
+  inset:-5px;
+  border-radius:50%;
+  background:conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    #fef08a 52deg,
+    #facc15 95deg,
+    transparent 165deg,
+    #c084fc 245deg,
+    #fef08a 315deg,
+    transparent 360deg
+  );
+  -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 2.4px), #000 calc(100% - 1.5px));
+  mask:radial-gradient(farthest-side, transparent calc(100% - 2.4px), #000 calc(100% - 1.5px));
+  animation:tsxOrbitSpin 3.2s linear infinite;
+}
+
+#tsx .bot-badge::after{
+  content:"";
+  position:absolute;
+  inset:-2px;
+  border-radius:50%;
+  border:1px solid rgba(254,240,138,.45);
+  animation:tsxSonarRing 2.2s ease-out infinite;
+}
+
+#tsx .bot-badge svg{
+  width:52px;
+  height:52px;
+  display:block;
+  overflow:visible;
+}
+
+#tsx .otc-crown{
+  transform-origin:32px 17px;
+  animation:tsxCrownHover 2.1s ease-in-out infinite;
+}
+
+#tsx .otc-trend{
+  stroke-dasharray:48;
+  stroke-dashoffset:0;
+  animation:tsxTrendDraw 2.5s ease-in-out infinite;
+}
+
+#tsx .otc-tip{
+  transform-origin:45px 25px;
+  animation:tsxTipBeat 1.4s ease-in-out infinite;
+}
+
+#tsx .otc-spark{
+  transform-origin:center;
+  animation:tsxTwinkle 1.6s ease-in-out infinite;
+}
+
+@keyframes tsxSonarRing{
+  0%{transform:scale(1);opacity:.75}
+  100%{transform:scale(1.42);opacity:0}
+}
+
+@keyframes tsxFloat{
+  0%,100%{transform:translateY(0)}
+  50%{transform:translateY(-4.5px)}
+}
+
+@keyframes tsxAuraPulse{
+  0%,100%{
+    box-shadow:
+      0 0 13px rgba(250,204,21,.58),
+      0 0 26px rgba(168,85,247,.2),
+      inset 0 0 10px rgba(250,204,21,.26);
+  }
+  50%{
+    box-shadow:
+      0 0 24px rgba(254,240,138,.95),
+      0 0 42px rgba(250,204,21,.48),
+      inset 0 0 16px rgba(250,204,21,.5);
+  }
+}
+
+@keyframes tsxOrbitSpin{
+  from{transform:rotate(0deg)}
+  to{transform:rotate(360deg)}
+}
+
+@keyframes tsxCrownHover{
+  0%,100%{transform:translateY(0) scale(1)}
+  50%{transform:translateY(-1.9px) scale(1.06)}
+}
+
+@keyframes tsxTrendDraw{
+  0%{stroke-dashoffset:48;opacity:.45}
+  45%,80%{stroke-dashoffset:0;opacity:1}
+  100%{stroke-dashoffset:0;opacity:.75}
+}
+
+@keyframes tsxTipBeat{
+  0%,100%{transform:scale(1);opacity:.85}
+  50%{transform:scale(1.38);opacity:1}
+}
+
+@keyframes tsxTwinkle{
+  0%,100%{opacity:.35;transform:scale(.8)}
+  50%{opacity:1;transform:scale(1.32)}
+}
+
+#tsx b{
+  font:800 11px system-ui,sans-serif;
+  letter-spacing:.75px;
+  background:linear-gradient(
+    90deg,
+    #ca8a04 0%,
+    #fef08a 26%,
+    #ffffff 50%,
+    #facc15 74%,
+    #ca8a04 100%
+  );
+  background-size:220% auto;
+  -webkit-background-clip:text;
+  background-clip:text;
+  color:transparent;
+  white-space:nowrap;
+  filter:drop-shadow(0 1px 3px rgba(0,0,0,.95));
+  animation:tsxGoldSweep 2.4s linear infinite, tsxLabelPop 2.4s ease-in-out infinite;
+  pointer-events:none;
+}
+
+@keyframes tsxGoldSweep{
+  0%{background-position:0% center}
+  100%{background-position:220% center}
+}
+
+@keyframes tsxLabelPop{
+  0%,100%{transform:scale(1)}
+  50%{transform:scale(1.06)}
+}
+
+/* =========================================================
+   ULTRA PREMIUM SCANNER OVERLAY
+========================================================= */
+
+#ov{
+  position:fixed;
+  inset:0;
+  z-index:2147483646;
+  display:none;
+  pointer-events:none;
+  overflow:hidden;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(250,204,21,.07), rgba(124,58,237,.1) 62%, rgba(0,0,0,.26) 100%);
+}
+
+#ov.on{
+  display:block;
+  animation:tsxScanFadeIn .25s ease-out;
+}
+
+#ov.locked{
+  background:
+    radial-gradient(circle at 50% 50%, rgba(34,197,94,.16), rgba(250,204,21,.12) 60%, rgba(0,0,0,.25) 100%);
+}
+
+#ov .scan-grid{
+  position:absolute;
+  inset:0;
+  background-image:
+    linear-gradient(to right, rgba(250,204,21,.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(168,85,247,.07) 1px, transparent 1px);
+  background-size:34px 34px;
+  opacity:.75;
+  animation:tsxGridPulse 1.5s ease-in-out infinite;
+}
+
+#ov .scan-reticle{
+  position:fixed;
+  left:50%;
+  top:50%;
+  width:min(240px,68vw);
+  height:min(140px,32vh);
+  transform:translate(-50%,-50%);
+  border:1px solid rgba(250,204,21,.22);
+  border-radius:14px;
+  box-shadow:inset 0 0 28px rgba(168,85,247,.14);
+  animation:tsxReticlePulse 1.4s ease-in-out infinite;
+}
+
+#ov .scan-reticle::before,
+#ov .scan-reticle::after{
+  content:"";
+  position:absolute;
+  inset:-2px;
+  border-radius:14px;
+  background:
+    linear-gradient(to right, #fef08a 16px, transparent 16px) 0 0,
+    linear-gradient(to bottom, #fef08a 16px, transparent 16px) 0 0,
+    linear-gradient(to left, #fef08a 16px, transparent 16px) 100% 0,
+    linear-gradient(to bottom, #fef08a 16px, transparent 16px) 100% 0,
+    linear-gradient(to right, #c084fc 16px, transparent 16px) 0 100%,
+    linear-gradient(to top, #c084fc 16px, transparent 16px) 0 100%,
+    linear-gradient(to left, #c084fc 16px, transparent 16px) 100% 100%,
+    linear-gradient(to top, #c084fc 16px, transparent 16px) 100% 100%;
+  background-repeat:no-repeat;
+  background-size:18px 18px;
+}
+
+#ov.locked .scan-reticle{
+  border-color:rgba(74,222,128,.75);
+  box-shadow:0 0 28px rgba(34,197,94,.4), inset 0 0 24px rgba(34,197,94,.22);
+  transform:translate(-50%,-50%) scale(1.06);
+}
+
+#ov .scan-hud{
+  position:fixed;
+  top:14px;
+  left:50%;
+  transform:translateX(-50%);
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+  min-width:195px;
+  padding:7px 14px;
+  border-radius:14px;
+  background:rgba(15,10,22,.9);
+  border:1px solid rgba(250,204,21,.6);
+  box-shadow:
+    0 0 20px rgba(168,85,247,.35),
+    0 0 28px rgba(250,204,21,.22);
+  color:#fef08a;
+  font:700 11px/1 system-ui,sans-serif;
+  letter-spacing:.75px;
+  white-space:nowrap;
+}
+
+#ov .scan-hud-top{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+}
+
+#ov .scan-dot{
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  background:#22c55e;
+  box-shadow:0 0 9px #22c55e;
+  animation:tsxHudDot .65s ease-in-out infinite alternate;
+}
+
+#ov .scan-bar{
+  width:100%;
+  height:3px;
+  border-radius:999px;
+  background:rgba(255,255,255,.12);
+  overflow:hidden;
+}
+
+#ov .scan-bar-fill{
+  width:0%;
+  height:100%;
+  border-radius:999px;
+  background:linear-gradient(90deg,#a855f7,#facc15,#4ade80);
+  transition:width .28s ease;
+}
+
+#ln{
+  position:absolute;
+  left:0;
+  top:-16%;
+  width:100%;
+  height:62px;
+  background:linear-gradient(
+    to bottom,
+    rgba(250,204,21,0) 0%,
+    rgba(168,85,247,.18) 38%,
+    rgba(254,240,138,.48) 78%,
+    rgba(255,255,255,.96) 92%,
+    rgba(250,204,21,.96) 100%
+  );
+  border-bottom:3px solid #fef08a;
+  box-shadow:
+    0 4px 16px rgba(254,240,138,.95),
+    0 10px 34px rgba(250,204,21,.8),
+    0 16px 58px rgba(168,85,247,.8),
+    0 -14px 38px rgba(124,58,237,.38);
+  opacity:0;
+}
+
+#ln::after{
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:-2px;
+  height:3px;
+  background:linear-gradient(
+    90deg,
+    transparent 0%,
+    #facc15 16%,
+    #ffffff 50%,
+    #c084fc 84%,
+    transparent 100%
+  );
+  background-size:200% 100%;
+  animation:tsxBeamSweep .8s linear infinite;
+}
+
+#ln.go{
+  opacity:1;
+  animation:tsxLineSweep 1.2s cubic-bezier(.35,.05,.65,.95) forwards;
+}
+
+#vln{
+  position:absolute;
+  top:0;
+  left:-10%;
+  width:3px;
+  height:100%;
+  background:linear-gradient(
+    to bottom,
+    transparent 0%,
+    #facc15 22%,
+    #ffffff 50%,
+    #c084fc 78%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 14px rgba(250,204,21,.9),
+    0 0 28px rgba(168,85,247,.7);
+  opacity:0;
+}
+
+#vln.go{
+  opacity:.88;
+  animation:tsxVertSweep 1.2s ease-in-out forwards;
+}
+
+@keyframes tsxScanFadeIn{
+  from{opacity:0}
+  to{opacity:1}
+}
+
+@keyframes tsxGridPulse{
+  0%,100%{opacity:.45}
+  50%{opacity:.88}
+}
+
+@keyframes tsxReticlePulse{
+  0%,100%{transform:translate(-50%,-50%) scale(.98);opacity:.75}
+  50%{transform:translate(-50%,-50%) scale(1.02);opacity:1}
+}
+
+@keyframes tsxHudDot{
+  from{transform:scale(.8);opacity:.6}
+  to{transform:scale(1.35);opacity:1}
+}
+
+@keyframes tsxBeamSweep{
+  0%{background-position:0% 0}
+  100%{background-position:200% 0}
+}
+
+@keyframes tsxLineSweep{
+  0%{top:-16%;opacity:.96}
+  100%{top:108%;opacity:.96}
+}
+
+@keyframes tsxVertSweep{
+  0%{left:-6%;opacity:.75}
+  50%{left:50%;opacity:.96}
+  100%{left:106%;opacity:.75}
+}
+
+#bd{
+  position:fixed;
+  inset:0;
+  z-index:2147483647;
+  background:#0008;
+  display:none;
+}
+
+#bd.on{
+  display:block;
+}
+
+#p{
+  position:fixed;
+  z-index:2147483648;
+  left:50%;
+  top:50%;
+  transform:translate(-50%,-50%);
+  width:min(300px,calc(100vw - 32px));
+  padding:16px;
+  border-radius:14px;
+  background:#100b16;
+  color:#fff;
+  border:1px solid #9400ff;
+  display:none;
+  font:14px system-ui,sans-serif;
+  box-shadow:0 10px 40px #000;
+}
+
+#p.on{
+  display:block;
+}
+
+#p h3{
+  text-align:center;
+  color:#b066ff;
+  margin:0 0 14px;
+}
+
+#p label{
+  display:block;
+  margin-top:8px;
+}
+
+#p input,
+#p button{
+  box-sizing:border-box;
+  width:100%;
+  padding:10px;
+  margin:5px 0;
+  border-radius:8px;
+  border:1px solid #5d2780;
+  background:#18101f;
+  color:#fff;
+  font:inherit;
+}
+
+#p button{
+  cursor:pointer;
+}
+
+#p button.sel{
+  border-color:#b066ff;
+  background:#3b1654;
+}
+
+`;
+
+  document.head.appendChild(st);
+
+
+  /* =========================
+     SCANNER OVERLAY
+  ========================= */
+
+  const ov=document.createElement("div");
+  ov.id="ov";
+  ov.innerHTML=`
+<div class="scan-grid"></div>
+<div class="scan-reticle"></div>
+<div class="scan-hud">
+  <div class="scan-hud-top">
+    <span class="scan-dot"></span>
+    <span id="scanStatus">OTC KING SCANNER • READY</span>
+  </div>
+  <div class="scan-bar"><div class="scan-bar-fill" id="scanBarFill"></div></div>
+</div>
+<div id="vln"></div>
+<div id="ln"></div>
+`;
+  document.body.appendChild(ov);
+
+  const ln=ov.querySelector("#ln");
+  const vln=ov.querySelector("#vln");
+  const scanStatus=ov.querySelector("#scanStatus");
+  const scanBarFill=ov.querySelector("#scanBarFill");
+
+
+  /* =========================
+     BACKDROP
+  ========================= */
+
+  const bd=document.createElement("div");
+  bd.id="bd";
+  document.body.appendChild(bd);
+
+
+  /* =========================
+     SETTINGS
+  ========================= */
+
+  const p=document.createElement("div");
+  p.id="p";
+
+  p.innerHTML=`
+
+<h3>OTC KING Settings</h3>
+
+<label>Start delay (seconds)</label>
+
+<input
+  id="d"
+  type="number"
+  min="0"
+  max="30"
+  step="1"
+>
+
+<label>Trade direction</label>
+
+<button data-x="up">Up</button>
+<button data-x="down">Down</button>
+<button data-x="random">Random</button>
+
+<button id="save">Save</button>
+
+`;
+
+  document.body.appendChild(p);
+
+
+  /* =========================
+     PREMIUM LOGO & ANIMATION
+  ========================= */
+
+  const w=document.createElement("div");
+  w.id="tsx";
+
+  w.innerHTML=`
+<div class="bot-badge">
+  <svg viewBox="0 0 64 64" aria-hidden="true">
+    <defs>
+      <linearGradient id="kingGoldGrad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#fffbeb"/>
+        <stop offset="35%" stop-color="#facc15"/>
+        <stop offset="75%" stop-color="#eab308"/>
+        <stop offset="100%" stop-color="#a16207"/>
+      </linearGradient>
+      <linearGradient id="kingCoreGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#1e1508"/>
+        <stop offset="100%" stop-color="#090704"/>
+      </linearGradient>
+      <linearGradient id="kingUpGrad" x1="0" y1="1" x2="1" y2="0">
+        <stop offset="0%" stop-color="#16a34a"/>
+        <stop offset="55%" stop-color="#4ade80"/>
+        <stop offset="100%" stop-color="#fef08a"/>
+      </linearGradient>
+    </defs>
+
+    <!-- Inner Medallion -->
+    <circle cx="32" cy="35" r="21.5" fill="url(#kingCoreGrad)" stroke="url(#kingGoldGrad)" stroke-width="2.2"/>
+    <circle cx="32" cy="35" r="18.2" fill="none" stroke="rgba(250,204,21,.22)" stroke-width="1"/>
+
+    <!-- Mini Candlestick Bars -->
+    <line x1="22" y1="36" x2="22" y2="46" stroke="#ef4444" stroke-width="1.4" stroke-linecap="round"/>
+    <rect x="20" y="38.5" width="4" height="5" rx="1" fill="#ef4444"/>
+
+    <line x1="28.5" y1="33" x2="28.5" y2="45" stroke="#22c55e" stroke-width="1.4" stroke-linecap="round"/>
+    <rect x="26.5" y="35.5" width="4" height="6.5" rx="1" fill="#22c55e"/>
+
+    <line x1="35" y1="30" x2="35" y2="43" stroke="#22c55e" stroke-width="1.4" stroke-linecap="round"/>
+    <rect x="33" y="32" width="4" height="7.5" rx="1" fill="#22c55e"/>
+
+    <!-- Animated Bullish Trend Line + Arrow -->
+    <g class="otc-trend">
+      <path d="M19 42 L27 36 L34 39 L45 25" fill="none" stroke="url(#kingUpGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <polyline points="40,25 45,25 45,30" fill="none" stroke="url(#kingUpGrad)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Glowing Tip Node -->
+    <circle class="otc-tip" cx="45" cy="25" r="2.5" fill="#fef08a"/>
+
+    <!-- Royal Crown -->
+    <g class="otc-crown">
+      <path d="M18 22 L21.5 11.5 L32 18.5 L42.5 11.5 L46 22 Z" fill="url(#kingGoldGrad)" stroke="#fef9c3" stroke-width=".9" stroke-linejoin="round"/>
+      <rect x="19" y="22.5" width="26" height="2.4" rx="1.2" fill="url(#kingGoldGrad)"/>
+      <circle cx="32" cy="19.5" r="1.9" fill="#ef4444"/>
+      <circle cx="22" cy="10.5" r="1.5" fill="#fef08a"/>
+      <circle cx="32" cy="9.2" r="1.7" fill="#fef08a"/>
+      <circle cx="42" cy="10.5" r="1.5" fill="#fef08a"/>
+    </g>
+
+    <!-- Sparkles -->
+    <g class="otc-spark">
+      <circle cx="12.5" cy="15" r="1.6" fill="#fef08a"/>
+      <circle cx="51.5" cy="15.5" r="1.6" fill="#fef08a"/>
+      <circle cx="51" cy="46" r="1.4" fill="#facc15"/>
+    </g>
+  </svg>
+</div>
+<b>OTC KING</b>
+`;
+
+  document.body.appendChild(w);
+
+
+  /* =========================
+     VARIABLES
+  ========================= */
+
+  const d=p.querySelector("#d");
+  const bs=p.querySelectorAll("[data-x]");
+
+  let taps=0;
+  let last=0;
+  let timer=null;
+  let active=0;
+
+  let drag=0;
+  let moved=0;
+
+  let sx=0;
+  let sy=0;
+  let sl=0;
+  let stp=0;
+
+  let mt=null;
+
+
+  /* =========================
+     UI
+  ========================= */
+
+  function ui(){
+
+    d.value=S.delaySec;
+
+    bs.forEach(b=>{
+      b.classList.toggle(
+        "sel",
+        b.dataset.x===S.direction
+      );
+    });
+
+  }
+
+
+  /* =========================
+     CLOSE SETTINGS
+  ========================= */
+
+  function close(){
+
+    p.classList.remove("on");
+    bd.classList.remove("on");
+
+  }
+
+
+  /* =========================
+     SAVE SETTINGS
+  ========================= */
+
+  function save(){
+
+    S.delaySec=Math.max(
+      0,
+      Math.min(
+        30,
+        Math.round(+d.value||0)
+      )
+    );
+
+    S.direction=
+      [...bs].find(
+        b=>b.classList.contains("sel")
+      )?.dataset.x||"random";
+
+    try{
+
+      localStorage.setItem(
+        KEY,
+        JSON.stringify(S)
+      );
+
+    }catch{}
+
+    close();
+    ui();
+
+  }
+
+
+  /* =========================
+     SETTINGS BUTTONS
+  ========================= */
+
+  bs.forEach(b=>{
+
+    b.onclick=e=>{
+
+      e.stopPropagation();
+
+      bs.forEach(x=>{
+        x.classList.remove("sel");
+      });
+
+      b.classList.add("sel");
+
+    };
+
+  });
+
+
+  p.querySelector("#save").onclick=e=>{
+    e.stopPropagation();
+    save();
+  };
+
+  bd.onclick=close;
+
+  ui();
+
+
+  /* =========================
+     TRADE BUTTONS
+  ========================= */
+
+  function buttons(){
+
+    const r=document.getElementById("trade-button");
+
+    if(!r)return[];
+
+    return[
+      r.querySelector("button.JQZcs"),
+      r.querySelector("button.twQq3")
+    ];
+
+  }
+
+
+  /* =========================
+     TRADE
+  ========================= */
+
+  function trade(){
+
+    const [up,down]=buttons();
+
+    const pool=[
+      up,
+      down
+    ].filter(Boolean);
+
+    if(!pool.length){
+
+      console.warn(
+        "OTC KING: trade buttons not found."
+      );
+
+      return;
+    }
+
+    let a;
+
+    if(S.direction==="up")
+      a=up;
+
+    else if(S.direction==="down")
+      a=down;
+
+    else
+      a=pool[
+        Math.floor(
+          Math.random()*pool.length
+        )
+      ];
+
+    a?.click();
+
+  }
+
+
+  /* =========================
+     STOP
+  ========================= */
+
+  function stop(){
+
+    active=0;
+
+    ov.classList.remove("on","locked");
+
+    ln.classList.remove("go");
+    vln.classList.remove("go");
+
+    if(scanStatus){
+      scanStatus.textContent="OTC KING SCANNER • READY";
+    }
+    if(scanBarFill){
+      scanBarFill.style.width="0%";
+    }
+
+    clearTimeout(mt);
+
+    mt=null;
+
+  }
+
+
+  /* =========================
+     START
+  ========================= */
+
+  function start(){
+
+    if(active)return;
+
+    active=1;
+
+    ov.classList.remove("locked");
+    ov.classList.add("on");
+
+    if(scanStatus){
+      scanStatus.textContent=
+        S.delaySec>0
+          ? `OTC KING SCANNER • DELAY ${S.delaySec}S`
+          : "OTC KING SCANNER • SCAN 01 / 03";
+    }
+    if(scanBarFill){
+      scanBarFill.style.width="15%";
+    }
+
+    let n=0;
+
+    mt=setTimeout(function f(){
+
+      if(!active)return;
+
+      if(n<3){
+
+        if(scanStatus){
+          scanStatus.textContent=`OTC KING SCANNER • SCAN 0${n+1} / 03`;
+        }
+        if(scanBarFill){
+          scanBarFill.style.width=`${Math.round(((n+1)/3)*80)}%`;
+        }
+
+        ln.classList.remove("go");
+        vln.classList.remove("go");
+
+        void ln.offsetWidth;
+        void vln.offsetWidth;
+
+        ln.classList.add("go");
+        vln.classList.add("go");
+
+        n++;
+
+        mt=setTimeout(
+          f,
+          1200
+        );
+
+      }else{
+
+        ov.classList.add("locked");
+
+        if(scanStatus){
+          scanStatus.textContent="OTC KING SCANNER • SIGNAL LOCKED";
+        }
+        if(scanBarFill){
+          scanBarFill.style.width="100%";
+        }
+
+        trade();
+
+        mt=setTimeout(stop,240);
+
+      }
+
+    },S.delaySec*1000);
+
+  }
+
+
+  /* =========================
+     TAP
+  ========================= */
+
+  function tap(){
+
+    if(p.classList.contains("on"))
+      return;
+
+    const n=Date.now();
+
+    if(n-last>600)
+      taps=0;
+
+    last=n;
+
+    taps++;
+
+    clearTimeout(timer);
+
+    if(taps>=3){
+
+      taps=0;
+
+      ui();
+
+      p.classList.add("on");
+      bd.classList.add("on");
+
+      return;
+    }
+
+    timer=setTimeout(()=>{
+
+      if(taps===1){
+
+        if(active)
+          stop();
+        else
+          start();
+
+      }
+
+      taps=0;
+
+    },220);
+
+  }
+
+
+  /* =========================
+     POSITION
+  ========================= */
+
+  function pos(x,y){
+
+    const r=w.getBoundingClientRect();
+
+    const l=Math.max(
+      0,
+      Math.min(
+        sl+x-sx,
+        innerWidth-r.width
+      )
+    );
+
+    const t=Math.max(
+      0,
+      Math.min(
+        stp+y-sy,
+        innerHeight-r.height
+      )
+    );
+
+    w.style.left=l+"px";
+    w.style.top=t+"px";
+    w.style.transform="none";
+
+  }
+
+
+  /* =========================
+     POINTER DOWN
+  ========================= */
+
+  w.addEventListener(
+    "pointerdown",
+    e=>{
+
+      if(
+        e.pointerType==="mouse" &&
+        e.button!==0
+      )return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      drag=1;
+      moved=0;
+
+      sx=e.clientX;
+      sy=e.clientY;
+
+      const r=w.getBoundingClientRect();
+
+      sl=r.left;
+      stp=r.top;
+
+      try{
+        w.setPointerCapture(
+          e.pointerId
+        );
+      }catch{}
+
+    },
+    {passive:false}
+  );
+
+
+  /* =========================
+     POINTER MOVE
+  ========================= */
+
+  w.addEventListener(
+    "pointermove",
+    e=>{
+
+      if(!drag)return;
+
+      e.preventDefault();
+
+      if(
+        Math.abs(e.clientX-sx)>8 ||
+        Math.abs(e.clientY-sy)>8
+      ){
+        moved=1;
+      }
+
+      if(moved){
+
+        pos(
+          e.clientX,
+          e.clientY
+        );
+
+      }
+
+    },
+    {passive:false}
+  );
+
+
+  /* =========================
+     POINTER UP
+  ========================= */
+
+  w.addEventListener(
+    "pointerup",
+    e=>{
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      if(!moved)
+        tap();
+
+      drag=0;
+
+      try{
+        w.releasePointerCapture(
+          e.pointerId
+        );
+      }catch{}
+
+    },
+    {passive:false}
+  );
+
+
+  /* =========================
+     POINTER CANCEL
+  ========================= */
+
+  w.addEventListener(
+    "pointercancel",
+    ()=>{
+      drag=0;
+      moved=0;
+    }
+  );
+
+
+  /* =========================
+     BLOCK CLICK
+  ========================= */
+
+  w.addEventListener(
+    "click",
+    e=>{
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  );
+
+
+  /* =========================
+     GLOBAL STOP
+  ========================= */
+
+  window.__OTC_KING_STOP__=()=>{
+
+    stop();
+
+    clearTimeout(timer);
+
+    w.remove();
+    ov.remove();
+    bd.remove();
+    p.remove();
+    st.remove();
+
+    delete window.__OTC_KING_ACTIVE__;
+    delete window.__OTC_KING_STOP__;
+
+  };
+
+
+  console.log(
+    "OTC KING loaded - Verified"
+  );
+
+}
+
+
+/* =========================================================
+   VERIFICATION LOGIC
+========================================================= */
+
+verifyClose.addEventListener("click",e=>{
+
+  e.preventDefault();
+  e.stopPropagation();
+
+  verifyMessage.textContent=
+    "Enter the correct code";
+
+  verifyMessage.style.color="#888";
+
+});
+
+verifyPopup.addEventListener("click",e=>{
+
+  if(e.target===verifyPopup){
+
+    e.preventDefault();
+    e.stopPropagation();
+
+  }
+
+});
+
+function checkCode(){
+
+  if(!verifyInputs.every(input=>input.value)){
+    return;
+  }
+
+  const code=verifyInputs
+    .map(input=>input.value)
+    .join("");
+
+  if(code==="0000"){
+
+    verifyInputs.forEach(input=>{
+      input.classList.add("success");
+    });
+
+    verifyCard.classList.add("success");
+
+    verifyMessage.textContent="✓ Verified";
+    verifyMessage.style.color="#0faf59";
+
+    setTimeout(()=>{
+
+      verifyCard.classList.add("hide");
+
+      setTimeout(()=>{
+
+        verifyPopup.remove();
+        verifyStyle.remove();
+
+        startOtcKing();
+
+      },450);
+
+    },550);
+
+  }else{
+
+    verifyCard.classList.remove("shake");
+
+    void verifyCard.offsetWidth;
+
+    verifyCard.classList.add("shake");
+
+    verifyMessage.textContent="Wrong code";
+    verifyMessage.style.color="#e7473f";
+
+    setTimeout(()=>{
+
+      verifyInputs.forEach(input=>{
+        input.value="";
+        input.classList.remove("success");
+      });
+
+      verifyMessage.textContent="";
+
+      verifyInputs[0].focus();
+
+    },400);
+
+  }
+
+}
+
+verifyInputs.forEach((input,index)=>{
+
+  input.addEventListener("input",()=>{
+
+    input.value=
+      input.value.replace(/[^0-9]/g,"");
+
+    if(
+      input.value &&
+      index<verifyInputs.length-1
+    ){
+
+      verifyInputs[index+1].focus();
+
+    }
+
+    checkCode();
+
+  });
+
+  input.addEventListener("keydown",e=>{
+
+    if(
+      e.key==="Backspace" &&
+      !input.value &&
+      index>0
+    ){
+
+      verifyInputs[index-1].focus();
+
+    }
+
+  });
+
+  input.addEventListener("keydown",e=>{
+
+    if(
+      e.key==="ArrowLeft" &&
+      index>0
+    ){
+
+      verifyInputs[index-1].focus();
+
+    }
+
+  });
+
+  input.addEventListener("keydown",e=>{
+
+    if(
+      e.key==="ArrowRight" &&
+      index<verifyInputs.length-1
+    ){
+
+      verifyInputs[index+1].focus();
+
+    }
+
+  });
+
+});
+
+verifyInputs[0].addEventListener(
+  "paste",
+  e=>{
+
+    e.preventDefault();
+
+    const pasted=
+      (e.clipboardData||window.clipboardData)
+        .getData("text")
+        .replace(/\D/g,"")
+        .slice(0,4);
+
+    pasted.split("").forEach(
+      (digit,i)=>{
+
+        if(verifyInputs[i]){
+          verifyInputs[i].value=digit;
+        }
+
+      }
+    );
+
+    if(pasted.length===4){
+
+      verifyInputs[3].focus();
+
+      checkCode();
+
+    }else{
+
+      verifyInputs[
+        Math.min(pasted.length,3)
+      ].focus();
+
+    }
+
+  }
+);
+
+verifyInputs[0].focus();
+
+})();
