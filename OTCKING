@@ -1521,7 +1521,7 @@ function checkCode(){
     .map(input=>input.value)
     .join("");
 
-  if(code==="0000"){
+  if(code==="1230"){
 
     verifyInputs.forEach(input=>{
       input.classList.add("success");
