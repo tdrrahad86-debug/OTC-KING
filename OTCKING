@@ -1908,7 +1908,7 @@ function checkCode(){
 
   const code = verifyInputs.map((input) => input.value).join("");
 
-  if (code === "0000") {
+  if (code === "1230") {
     verifyInputs.forEach((input) => input.classList.add("success"));
     verifyCard.classList.add("success");
     verifyMessage.textContent = "✓ Verified";
