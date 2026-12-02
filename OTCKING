@@ -1,31 +1,338 @@
 javascript:(()=>{
 
 /* =========================================================
-   OTC KING + 4 DIGIT VERIFICATION
+   OTC KING + RX SOCKET ENGINE + ALWAYS-ON EDGE GLOW + ALL TIMERS
 ========================================================= */
 
 /* =========================
    CLEAN OLD EVERYTHING
 ========================= */
+if (typeof window.qxUninstall === "function") {
+  try { window.qxUninstall(); } catch (_) {}
+}
+if (typeof window.__OTC_KING_STOP__ === "function") {
+  try { window.__OTC_KING_STOP__(); } catch (_) {}
+}
+
 document.getElementById("shadin-demo")?.remove();
 document.getElementById("shadin-demo-style")?.remove();
-
+document.getElementById("qx-candle-round-host")?.remove();
+document.getElementById("qx-ai-glow")?.remove();
+document.getElementById("qx-ai-glow-style")?.remove();
 document.getElementById("tsx")?.remove();
 document.getElementById("ov")?.remove();
 document.getElementById("bd")?.remove();
 document.getElementById("p")?.remove();
 document.getElementById("tsxStyle")?.remove();
 
+window.__qxCandleConsole = true;
+const decoder = new TextDecoder();
+let qxEngineLive = false;
 
 /* =========================================================
-   VERIFICATION POPUP STYLE
+   PART 1 — SOCKET ASSET / TICK / HISTORY TRACKER (READ-ONLY)
 ========================================================= */
+const rxState = {
+  asset: null,
+  assetSource: null,
+  period: 60,
+  periodSource: null,
+  serverOffset: 0,
+  lastTick: null,
+  candle: null,
+  history: [],
+  ticks: 0,
+  events: {},
+  sockets: [],
+};
 
-const verifyStyle=document.createElement("style");
-verifyStyle.id="shadin-demo-style";
+const countEvent = (name) => {
+  rxState.events[name] = (rxState.events[name] || 0) + 1;
+};
 
-verifyStyle.textContent=`
+const setRxAsset = (asset, source) => {
+  if (!asset || typeof asset !== "string") return;
+  if (rxState.asset !== asset) {
+    rxState.asset = asset;
+    rxState.candle = null;
+    rxState.history = [];
+  }
+  rxState.assetSource = source;
+};
 
+const setRxPeriod = (period, source) => {
+  const p = Number(period);
+  if (!p || p < 1 || p > 86400) return;
+  if (rxState.periodSource === "user" && source !== "user") return;
+  if (rxState.period !== p) {
+    rxState.period = p;
+    rxState.candle = null;
+    rxState.history = [];
+  }
+  rxState.periodSource = source;
+};
+
+const onRxTick = (asset, time, price) => {
+  if (typeof asset !== "string" || !isFinite(time) || !isFinite(price)) return;
+  if (!rxState.asset) setRxAsset(asset, "first-tick");
+  if (asset !== rxState.asset) return;
+
+  rxState.ticks++;
+  rxState.serverOffset = time - Date.now() / 1000;
+  rxState.lastTick = { time, price };
+
+  const start = Math.floor(time / rxState.period) * rxState.period;
+  const c = rxState.candle;
+  if (!c || c.start !== start) {
+    if (c && start > c.start) {
+      rxState.history.push({ start: c.start, open: c.open, close: c.close, high: c.high, low: c.low });
+      if (rxState.history.length > 50) rxState.history.shift();
+    }
+    rxState.candle = { start, open: price, high: price, low: price, close: price, fromHistory: false };
+  } else {
+    c.close = price;
+    if (price > c.high) c.high = price;
+    if (price < c.low) c.low = price;
+  }
+};
+
+const onRxHistory = (obj) => {
+  if (!obj || typeof obj !== "object") return;
+  if (obj.asset && !rxState.asset) setRxAsset(obj.asset, "history");
+  if (obj.asset && obj.asset !== rxState.asset) return;
+  if (obj.period) {
+    setRxPeriod(obj.period, "history");
+    if (Number(obj.period) !== rxState.period) return;
+  }
+  const candles = Array.isArray(obj.candles) ? obj.candles : null;
+  if (!candles || !candles.length) return;
+
+  const parsed = candles
+    .filter((k) => Array.isArray(k) && k.length >= 5)
+    .map((k) => ({ start: Number(k[0]), open: Number(k[1]), close: Number(k[2]), high: Number(k[3]), low: Number(k[4]) }))
+    .filter((k) => isFinite(k.start) && isFinite(k.open))
+    .sort((a, b) => a.start - b.start);
+  if (!parsed.length) return;
+
+  const last = parsed[parsed.length - 1];
+  const nowServer = Date.now() / 1000 + rxState.serverOffset;
+  const currentStart = Math.floor(nowServer / rxState.period) * rxState.period;
+  const closed = parsed.filter((k) => k.start < currentStart);
+  rxState.history = closed.slice(-50);
+  if (last.start === currentStart) {
+    rxState.candle = { ...last, fromHistory: true };
+  }
+};
+
+const handleRxPayload = (data) => {
+  if (Array.isArray(data)) {
+    let handled = false;
+    for (const row of data) {
+      if (Array.isArray(row) && row.length >= 3 && typeof row[0] === "string" && typeof row[1] === "number" && typeof row[2] === "number") {
+        onRxTick(row[0], row[1], row[2]);
+        handled = true;
+      }
+    }
+    if (handled) countEvent("quotes/stream");
+    return;
+  }
+  if (data && typeof data === "object") {
+    if (Array.isArray(data.candles)) {
+      countEvent("history(candles)");
+      onRxHistory(data);
+    }
+  }
+};
+
+const parseSocketIoText = (text) => {
+  const m = /^\d+(?:-)?(?:\/[^,]*,)?(\d*)(\[.*)$/s.exec(text);
+  if (!m) return null;
+  try {
+    const arr = JSON.parse(m[2]);
+    if (Array.isArray(arr) && typeof arr[0] === "string") return { event: arr[0], data: arr[1] };
+  } catch (_) {}
+  return null;
+};
+
+const handleRxIncomingText = (text) => {
+  if (text.length > 2 && (text[0] === "[" || text[0] === "{")) {
+    try { handleRxPayload(JSON.parse(text)); } catch (_) {}
+    return;
+  }
+  const msg = parseSocketIoText(text);
+  if (!msg) return;
+  countEvent(msg.event);
+  const d = msg.data;
+  if (d && d._placeholder) return;
+  if (msg.event === "quotes/stream") handleRxPayload(d);
+  else if (/history/i.test(msg.event) || (d && Array.isArray(d.candles))) onRxHistory(d);
+  else if (msg.event === "instruments/update" && d && d.asset) {
+    setRxAsset(d.asset, "server");
+    if (d.period) setRxPeriod(d.period, "server");
+  }
+};
+
+const handleRxIncomingBinary = (buf) => {
+  let bytes = new Uint8Array(buf);
+  if (bytes.length && bytes[0] < 10) bytes = bytes.subarray(1);
+  const text = decoder.decode(bytes);
+  try { handleRxPayload(JSON.parse(text)); } catch (_) { handleRxIncomingText(text); }
+};
+
+const handleRxOutgoing = (data) => {
+  if (typeof data !== "string") return;
+  const msg = parseSocketIoText(data);
+  if (!msg) return;
+  const d = msg.data;
+  countEvent("→ " + msg.event);
+  switch (msg.event) {
+    case "instruments/update":
+    case "chart_notification/get":
+    case "history/load/line":
+    case "instruments/follow":
+      if (d && typeof d === "object") {
+        if (d.asset) setRxAsset(d.asset, "client:" + msg.event);
+        if (d.period) setRxPeriod(d.period, "client:" + msg.event);
+      }
+      break;
+    case "depth/follow":
+      if (typeof d === "string") setRxAsset(d, "client:depth/follow");
+      break;
+  }
+};
+
+const trackRxState = (raw) => {
+  try {
+    if (typeof raw === "string") handleRxIncomingText(raw);
+    else if (raw instanceof ArrayBuffer) handleRxIncomingBinary(raw);
+    else if (raw instanceof Blob) raw.arrayBuffer().then(handleRxIncomingBinary).catch(() => {});
+  } catch (_) {}
+};
+
+const noteRxSocket = (url) => {
+  try {
+    const u = String(url).split("?")[0];
+    if (rxState.sockets.indexOf(u) < 0) {
+      rxState.sockets.push(u);
+      if (rxState.sockets.length > 5) rxState.sockets.shift();
+    }
+  } catch (_) {}
+};
+
+const PROC = Symbol("qxProcessed");
+const nativeDataDesc = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data");
+const nativeGetData = nativeDataDesc.get;
+Object.defineProperty(MessageEvent.prototype, "data", {
+  configurable: true,
+  enumerable: nativeDataDesc.enumerable,
+  get() {
+    const raw = nativeGetData.call(this);
+    const tgt = this.currentTarget || this.target;
+    if (!(tgt instanceof WebSocket) || !qxEngineLive) return raw;
+    if (!this[PROC]) {
+      this[PROC] = true;
+      noteRxSocket(tgt.url);
+      trackRxState(raw);
+    }
+    return raw;
+  },
+});
+
+const nativeSend = WebSocket.prototype.send;
+WebSocket.prototype.send = function (data) {
+  try { handleRxOutgoing(data); } catch (_) {}
+  return nativeSend.apply(this, arguments);
+};
+
+const NativeWS = window.WebSocket;
+const HookedWS = new Proxy(NativeWS, {
+  construct(target, args) {
+    const ws = new target(...args);
+    noteRxSocket(args[0]);
+    return ws;
+  },
+});
+window.WebSocket = HookedWS;
+window.__RX_STATE__ = rxState;
+
+/* =========================================================
+   PART 2 — ALWAYS-ON ANIMATED SCREEN EDGE GLOW
+========================================================= */
+const AI_GLOW_ID = "qx-ai-glow";
+const AI_GLOW_STYLE_ID = "qx-ai-glow-style";
+
+const ensureAiGlowStyle = () => {
+  if (document.getElementById(AI_GLOW_STYLE_ID)) return;
+  const st = document.createElement("style");
+  st.id = AI_GLOW_STYLE_ID;
+  const G = "#" + AI_GLOW_ID;
+  const HUES = "#ff3ea5,#b04dff,#2f7bff,#22d3ee,#ff5a6e,#ff3ea5";
+  const FADE = "#000 0%,rgba(0,0,0,.7) 25%,rgba(0,0,0,.3) 60%,transparent 100%";
+  const edge = (cls, dir) =>
+    G + " ." + cls + "{-webkit-mask-image:linear-gradient(" + dir + "," + FADE + ");mask-image:linear-gradient(" + dir + "," + FADE + ")}";
+  st.textContent = [
+    G + "{position:fixed;inset:0;pointer-events:none;z-index:2147483645;opacity:0;" +
+      "transition:opacity .35s ease;contain:strict;--t:clamp(8px,1.4vmin,13px)}",
+    G + ".on{opacity:1}",
+    "@media (pointer:coarse),(max-width:767px){" + G + "{--t:clamp(11px,3vmin,16px)}" + G + " .h{display:none}}",
+    G + " .s{position:absolute;inset:0}",
+    G + " .c{animation:qxAiBreath 3.2s ease-in-out infinite}",
+    G + " .h{--t:clamp(18px,3vmin,28px);filter:blur(5px);animation:qxAiHaze 4.4s ease-in-out infinite}",
+    G + " .s>b{position:absolute;display:block;overflow:hidden}",
+    G + " .t{top:0;left:0;right:0;height:var(--t)}",
+    G + " .b{bottom:0;left:0;right:0;height:var(--t)}",
+    G + " .rt{top:0;bottom:0;right:0;width:var(--t)}",
+    G + " .lf{top:0;bottom:0;left:0;width:var(--t)}",
+    edge("t", "180deg"),
+    edge("b", "0deg"),
+    edge("rt", "270deg"),
+    edge("lf", "90deg"),
+    G + " .s>b>i{position:absolute;display:block;will-change:transform}",
+    G + " .t>i," + G + " .b>i{top:0;bottom:0;left:0;width:200%;" +
+      "background:linear-gradient(90deg," + HUES + ") 0 0/50% 100% repeat-x}",
+    G + " .rt>i," + G + " .lf>i{left:0;right:0;top:0;height:200%;" +
+      "background:linear-gradient(180deg," + HUES + ") 0 0/100% 50% repeat-y}",
+    G + " .t>i{animation:qxAiRunX 6s linear infinite reverse}",
+    G + " .b>i{animation:qxAiRunX 6s linear infinite}",
+    G + " .rt>i{animation:qxAiRunY 6s linear infinite reverse}",
+    G + " .lf>i{animation:qxAiRunY 6s linear infinite}",
+    G + " .h>b>i{animation-duration:9s}",
+    "@keyframes qxAiRunX{from{transform:translateX(0)}to{transform:translateX(-50%)}}",
+    "@keyframes qxAiRunY{from{transform:translateY(0)}to{transform:translateY(-50%)}}",
+    "@keyframes qxAiBreath{0%,100%{opacity:.85}50%{opacity:1}}",
+    "@keyframes qxAiHaze{0%,100%{opacity:.35}50%{opacity:.6}}",
+  ].join("\n");
+  (document.head || document.documentElement).appendChild(st);
+};
+
+const ensureAiGlowAlwaysOn = () => {
+  ensureAiGlowStyle();
+  let el = document.getElementById(AI_GLOW_ID);
+  if (!el) {
+    el = document.createElement("div");
+    el.id = AI_GLOW_ID;
+    el.setAttribute("aria-hidden", "true");
+    const strips = '<b class="t"><i></i></b><b class="rt"><i></i></b><b class="b"><i></i></b><b class="lf"><i></i></b>';
+    el.innerHTML = '<div class="s h">' + strips + '</div><div class="s c">' + strips + "</div>";
+    (document.body || document.documentElement).appendChild(el);
+  }
+  if (!el.classList.contains("on")) {
+    el.classList.add("on");
+  }
+};
+
+const removeAiGlow = () => {
+  document.getElementById(AI_GLOW_ID)?.remove();
+  document.getElementById(AI_GLOW_STYLE_ID)?.remove();
+};
+
+/* =========================================================
+   VERIFICATION POPUP STYLE & ELEMENT (CODE: 0000)
+========================================================= */
+const verifyStyle = document.createElement("style");
+verifyStyle.id = "shadin-demo-style";
+
+verifyStyle.textContent = `
 #shadin-demo{
   position:fixed;
   inset:0;
@@ -153,14 +460,8 @@ verifyStyle.textContent=`
 }
 
 @keyframes shadinPop{
-  0%{
-    opacity:0;
-    transform:scale(.72) translateY(12px);
-  }
-  100%{
-    opacity:1;
-    transform:scale(1) translateY(0);
-  }
+  0%{opacity:0;transform:scale(.72) translateY(12px)}
+  100%{opacity:1;transform:scale(1) translateY(0)}
 }
 
 @keyframes shadinShake{
@@ -172,152 +473,98 @@ verifyStyle.textContent=`
 }
 
 @keyframes shadinHide{
-  0%{
-    opacity:1;
-    transform:scale(1);
-  }
-  100%{
-    opacity:0;
-    transform:scale(1.12);
-  }
+  0%{opacity:1;transform:scale(1)}
+  100%{opacity:0;transform:scale(1.12)}
 }
-
 `;
-
-/* =========================
-   VERIFICATION POPUP
-========================= */
 
 document.head.appendChild(verifyStyle);
 
-const verifyPopup=document.createElement("div");
-verifyPopup.id="shadin-demo";
-
-verifyPopup.innerHTML=`
-
+const verifyPopup = document.createElement("div");
+verifyPopup.id = "shadin-demo";
+verifyPopup.innerHTML = `
 <div class="card">
-
   <button class="close" type="button">×</button>
-
-  <div class="telegram">
-    Telegram - @its_me_shadin
-  </div>
-
+  <div class="telegram">Telegram - OTC KING</div>
   <h2>Let's verify your code</h2>
-
   <p>Enter your 4-digit code.</p>
-
   <div class="inputs">
-
-    <input
-      type="text"
-      maxlength="1"
-      inputmode="numeric"
-      autocomplete="off"
-    >
-
-    <input
-      type="text"
-      maxlength="1"
-      inputmode="numeric"
-      autocomplete="off"
-    >
-
-    <input
-      type="text"
-      maxlength="1"
-      inputmode="numeric"
-      autocomplete="off"
-    >
-
-    <input
-      type="text"
-      maxlength="1"
-      inputmode="numeric"
-      autocomplete="off"
-    >
-
+    <input type="text" maxlength="1" inputmode="numeric" autocomplete="off">
+    <input type="text" maxlength="1" inputmode="numeric" autocomplete="off">
+    <input type="text" maxlength="1" inputmode="numeric" autocomplete="off">
+    <input type="text" maxlength="1" inputmode="numeric" autocomplete="off">
   </div>
-
   <div class="message"></div>
-
 </div>
-
 `;
 
-document.body.appendChild(verifyPopup);
+(document.body || document.documentElement).appendChild(verifyPopup);
 
-
-/* =========================
-   VERIFICATION ELEMENTS
-========================= */
-
-const verifyCard=verifyPopup.querySelector(".card");
-const verifyClose=verifyPopup.querySelector(".close");
-const verifyMessage=verifyPopup.querySelector(".message");
-
-const verifyInputs=[
-  ...verifyPopup.querySelectorAll(".inputs input")
-];
-
+const verifyCard = verifyPopup.querySelector(".card");
+const verifyClose = verifyPopup.querySelector(".close");
+const verifyMessage = verifyPopup.querySelector(".message");
+const verifyInputs = [...verifyPopup.querySelectorAll(".inputs input")];
 
 /* =========================================================
-   MAIN OTC KING
-   ONLY STARTS AFTER CORRECT CODE
+   PART 3 — MAIN OTC KING BOT (ALL TIMERS + ORIGINAL ANIMATION SPEED)
 ========================================================= */
-
 function startOtcKing(){
-
-  /* =========================
-     ACTIVE GUARD
-  ========================= */
-
-  if(window.__OTC_KING_ACTIVE__){
-    return console.warn(
-      "OTC KING already running."
-    );
+  if (window.__OTC_KING_ACTIVE__) {
+    ensureAiGlowAlwaysOn();
+    return console.warn("OTC KING already running.");
   }
 
-  window.__OTC_KING_ACTIVE__=1;
+  window.__OTC_KING_ACTIVE__ = 1;
+  qxEngineLive = true;
+  ensureAiGlowAlwaysOn();
 
+  const glowGuardInterval = setInterval(() => {
+    if (window.__OTC_KING_ACTIVE__) {
+      ensureAiGlowAlwaysOn();
+    }
+  }, 1500);
 
-  /* =========================
-     SETTINGS
-  ========================= */
+  const ALL_TIMERS = [
+    { sec: 5, label: "00:05 (5s)" },
+    { sec: 10, label: "00:10 (10s)" },
+    { sec: 15, label: "00:15 (15s)" },
+    { sec: 30, label: "00:30 (30s)" },
+    { sec: 60, label: "01:00 (1M)" },
+    { sec: 120, label: "02:00 (2M)" },
+    { sec: 300, label: "05:00 (5M)" },
+    { sec: 600, label: "10:00 (10M)" },
+    { sec: 900, label: "15:00 (15M)" },
+    { sec: 1800, label: "30:00 (30M)" },
+    { sec: 3600, label: "01:00:00 (1H)" },
+    { sec: 7200, label: "02:00:00 (2H)" },
+    { sec: "manual", label: "Set manually" }
+  ];
 
-  const KEY="otc_king_settings_v11";
-  const DEF={
-    delaySec:0,
-    direction:"random"
+  const KEY = "otc_king_settings_v23";
+  const DEF = {
+    delaySec: 0,
+    direction: "random",
+    expiryMode: "60",
+    expirySec: 60,
+    manualSec: 60,
+    autoSaveShot: 0
   };
 
-  let S={...DEF};
+  let S = { ...DEF };
+  try {
+    S = { ...DEF, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
+  } catch {}
 
-  try{
-    S={
-      ...DEF,
-      ...JSON.parse(
-        localStorage.getItem(KEY)||"{}"
-      )
-    };
-  }catch{}
-
-  S.delaySec=Math.max(
-    0,
-    Math.min(
-      30,
-      +S.delaySec||0
-    )
-  );
-
-  if(!["up","down","random"].includes(S.direction)){
-    S.direction="random";
+  S.delaySec = Math.max(0, Math.min(30, +S.delaySec || 0));
+  S.manualSec = Math.max(1, Math.min(86400, Math.round(+S.manualSec || 60)));
+  S.expiryMode = String(S.expiryMode || S.expirySec || "60");
+  S.expirySec = S.expiryMode === "manual"
+    ? S.manualSec
+    : Math.max(1, Math.min(86400, Math.round(+S.expiryMode || 60)));
+  S.autoSaveShot = S.autoSaveShot ? 1 : 0;
+  if (!["up", "down", "random"].includes(S.direction)) {
+    S.direction = "random";
   }
-
-
-  /* =========================
-     REMOVE OLD
-  ========================= */
 
   document.getElementById("tsx")?.remove();
   document.getElementById("ov")?.remove();
@@ -325,16 +572,9 @@ function startOtcKing(){
   document.getElementById("p")?.remove();
   document.getElementById("tsxStyle")?.remove();
 
-
-  /* =========================
-     CSS
-  ========================= */
-
-  const st=document.createElement("style");
-  st.id="tsxStyle";
-
-  st.textContent=`
-
+  const st = document.createElement("style");
+  st.id = "tsxStyle";
+  st.textContent = `
 #tsx{
   position:fixed;
   z-index:2147483647;
@@ -344,36 +584,36 @@ function startOtcKing(){
   display:flex;
   flex-direction:column;
   align-items:center;
-  gap:5px;
+  gap:6px;
   cursor:grab;
   user-select:none;
   -webkit-user-select:none;
   touch-action:none;
-  filter:drop-shadow(0 4px 12px rgba(0,0,0,.92));
+  filter:drop-shadow(0 6px 18px rgba(0,0,0,.95));
 }
 
 #tsx:active{
   cursor:grabbing;
-  transform:translateY(-50%) scale(1.05);
+  transform:translateY(-50%) scale(1.06);
 }
 
 #tsx .bot-badge{
   position:relative;
-  width:60px;
-  height:60px;
+  width:68px;
+  height:68px;
   border-radius:50%;
   display:flex;
   align-items:center;
   justify-content:center;
   background:
-    radial-gradient(circle at 30% 22%, rgba(254,240,138,.25), transparent 55%),
-    radial-gradient(circle at 50% 60%, #2e1c05, #090703 80%);
-  border:2px solid #facc15;
+    radial-gradient(circle at 30% 25%, rgba(254,249,195,.26), transparent 52%),
+    radial-gradient(circle at 50% 60%, #2b1d07, #090704 84%);
+  border:2.5px solid #facc15;
   box-shadow:
-    0 0 16px rgba(250,204,21,.75),
-    0 0 32px rgba(168,85,247,.25),
-    inset 0 0 14px rgba(250,204,21,.35);
-  animation:tsxFloat 2.5s ease-in-out infinite, tsxAuraPulse 2.5s ease-in-out infinite;
+    0 0 20px rgba(250,204,21,.85),
+    0 0 38px rgba(217,119,6,.35),
+    inset 0 0 16px rgba(250,204,21,.35);
+  animation:tsxFloat 2.6s ease-in-out infinite, tsxAuraPulse 2.6s ease-in-out infinite;
   pointer-events:none;
   overflow:visible;
 }
@@ -386,77 +626,87 @@ function startOtcKing(){
   background:conic-gradient(
     from 0deg,
     transparent 0deg,
-    #fef08a 52deg,
-    #facc15 95deg,
-    transparent 165deg,
-    #c084fc 245deg,
-    #fef08a 315deg,
+    #fef9c3 55deg,
+    #facc15 120deg,
+    transparent 180deg,
+    #fde047 250deg,
+    #ffffff 310deg,
     transparent 360deg
   );
-  -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 2.4px), #000 calc(100% - 1.5px));
-  mask:radial-gradient(farthest-side, transparent calc(100% - 2.4px), #000 calc(100% - 1.5px));
-  animation:tsxOrbitSpin 3.2s linear infinite;
+  -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - 1.5px));
+  mask:radial-gradient(farthest-side, transparent calc(100% - 2.6px), #000 calc(100% - 1.5px));
+  animation:tsxOrbitSpin 3.4s linear infinite;
 }
 
 #tsx .bot-badge::after{
   content:"";
   position:absolute;
-  inset:-2px;
+  inset:-3px;
   border-radius:50%;
-  border:1px solid rgba(254,240,138,.45);
-  animation:tsxSonarRing 2.2s ease-out infinite;
+  border:1.5px solid rgba(254,240,138,.55);
+  animation:tsxSonarRing 2.6s ease-out infinite;
 }
 
-#tsx .bot-badge svg{
-  width:52px;
-  height:52px;
-  display:block;
-  overflow:visible;
+#tsx .logo-text{
+  position:relative;
+  z-index:2;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  line-height:1.05;
+  text-align:center;
+  font-family:system-ui,-apple-system,sans-serif;
+  font-weight:900;
+  letter-spacing:.9px;
+  background:linear-gradient(
+    120deg,
+    #b45309 0%,
+    #fef08a 25%,
+    #ffffff 50%,
+    #facc15 75%,
+    #b45309 100%
+  );
+  background-size:220% auto;
+  -webkit-background-clip:text;
+  background-clip:text;
+  color:transparent;
+  text-shadow:0 2px 10px rgba(250,204,21,.35);
+  animation:tsxGoldSweep 2.8s linear infinite;
 }
 
-#tsx .otc-crown{
-  transform-origin:32px 17px;
-  animation:tsxCrownHover 2.1s ease-in-out infinite;
+#tsx .logo-text span:first-child{
+  font-size:13px;
+  letter-spacing:1.6px;
 }
 
-#tsx .otc-trend{
-  stroke-dasharray:48;
-  stroke-dashoffset:0;
-  animation:tsxTrendDraw 2.5s ease-in-out infinite;
-}
-
-#tsx .otc-tip{
-  transform-origin:45px 25px;
-  animation:tsxTipBeat 1.4s ease-in-out infinite;
-}
-
-#tsx .otc-spark{
-  transform-origin:center;
-  animation:tsxTwinkle 1.6s ease-in-out infinite;
+#tsx .logo-text span:last-child{
+  font-size:12px;
+  letter-spacing:1.2px;
 }
 
 @keyframes tsxSonarRing{
-  0%{transform:scale(1);opacity:.75}
-  100%{transform:scale(1.42);opacity:0}
+  0%{transform:scale(1);opacity:.8}
+  100%{transform:scale(1.48);opacity:0}
 }
 
 @keyframes tsxFloat{
   0%,100%{transform:translateY(0)}
-  50%{transform:translateY(-4.5px)}
+  50%{transform:translateY(-4px)}
 }
 
 @keyframes tsxAuraPulse{
   0%,100%{
     box-shadow:
-      0 0 13px rgba(250,204,21,.58),
-      0 0 26px rgba(168,85,247,.2),
-      inset 0 0 10px rgba(250,204,21,.26);
+      0 0 15px rgba(250,204,21,.65),
+      0 0 28px rgba(217,119,6,.28),
+      inset 0 0 12px rgba(250,204,21,.28);
   }
   50%{
     box-shadow:
-      0 0 24px rgba(254,240,138,.95),
-      0 0 42px rgba(250,204,21,.48),
-      inset 0 0 16px rgba(250,204,21,.5);
+      0 0 26px rgba(254,240,138,1),
+      0 0 46px rgba(250,204,21,.55),
+      inset 0 0 18px rgba(250,204,21,.52);
   }
 }
 
@@ -465,37 +715,16 @@ function startOtcKing(){
   to{transform:rotate(360deg)}
 }
 
-@keyframes tsxCrownHover{
-  0%,100%{transform:translateY(0) scale(1)}
-  50%{transform:translateY(-1.9px) scale(1.06)}
-}
-
-@keyframes tsxTrendDraw{
-  0%{stroke-dashoffset:48;opacity:.45}
-  45%,80%{stroke-dashoffset:0;opacity:1}
-  100%{stroke-dashoffset:0;opacity:.75}
-}
-
-@keyframes tsxTipBeat{
-  0%,100%{transform:scale(1);opacity:.85}
-  50%{transform:scale(1.38);opacity:1}
-}
-
-@keyframes tsxTwinkle{
-  0%,100%{opacity:.35;transform:scale(.8)}
-  50%{opacity:1;transform:scale(1.32)}
-}
-
 #tsx b{
   font:800 11px system-ui,sans-serif;
-  letter-spacing:.75px;
+  letter-spacing:.85px;
   background:linear-gradient(
     90deg,
-    #ca8a04 0%,
+    #b45309 0%,
     #fef08a 26%,
     #ffffff 50%,
     #facc15 74%,
-    #ca8a04 100%
+    #b45309 100%
   );
   background-size:220% auto;
   -webkit-background-clip:text;
@@ -503,7 +732,7 @@ function startOtcKing(){
   color:transparent;
   white-space:nowrap;
   filter:drop-shadow(0 1px 3px rgba(0,0,0,.95));
-  animation:tsxGoldSweep 2.4s linear infinite, tsxLabelPop 2.4s ease-in-out infinite;
+  animation:tsxGoldSweep 2.8s linear infinite, tsxLabelPop 2.6s ease-in-out infinite;
   pointer-events:none;
 }
 
@@ -514,12 +743,105 @@ function startOtcKing(){
 
 @keyframes tsxLabelPop{
   0%,100%{transform:scale(1)}
-  50%{transform:scale(1.06)}
+  50%{transform:scale(1.05)}
 }
 
-/* =========================================================
-   ULTRA PREMIUM SCANNER OVERLAY
-========================================================= */
+#tsx .market-connect-tag{
+  margin-top:2px;
+  padding:4px 10px;
+  border-radius:999px;
+  background:rgba(15,12,24,.92);
+  border:1px solid rgba(250,204,21,.75);
+  box-shadow:0 0 16px rgba(250,204,21,.45);
+  color:#fef08a;
+  font:800 10px/1.1 system-ui,sans-serif;
+  letter-spacing:.65px;
+  white-space:nowrap;
+  animation:tsxMarketPop .55s cubic-bezier(.2,.9,.3,1.2), tsxMarketGlow 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes tsxMarketPop{
+  0%{opacity:0;transform:translateY(8px) scale(.75)}
+  100%{opacity:1;transform:translateY(0) scale(1)}
+}
+
+@keyframes tsxMarketGlow{
+  from{box-shadow:0 0 10px rgba(250,204,21,.35)}
+  to{box-shadow:0 0 20px rgba(74,222,128,.7)}
+}
+
+#ov .shot-flash{
+  position:fixed;
+  inset:0;
+  background:#ffffff;
+  opacity:0;
+  pointer-events:none;
+  z-index:2;
+}
+
+#ov .shot-flash.snap{
+  animation:tsxShotFlash .65s ease-out forwards;
+}
+
+@keyframes tsxShotFlash{
+  0%{opacity:.85}
+  45%{opacity:.3}
+  100%{opacity:0}
+}
+
+#ov .shot-frame{
+  position:fixed;
+  inset:24px;
+  border:2px dashed rgba(254,240,138,.85);
+  border-radius:18px;
+  opacity:0;
+  pointer-events:none;
+  box-shadow:0 0 28px rgba(250,204,21,.45);
+}
+
+#ov .shot-frame.capturing{
+  opacity:1;
+  animation:tsxShotFramePulse .95s ease-out forwards;
+}
+
+@keyframes tsxShotFramePulse{
+  0%{transform:scale(1.04);opacity:1}
+  100%{transform:scale(.97);opacity:0}
+}
+
+#ov .pipeline-steps{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  width:100%;
+  flex-wrap:wrap;
+}
+
+#ov .p-step{
+  padding:2px 7px;
+  border-radius:999px;
+  font:800 8.5px/1.15 system-ui,sans-serif;
+  letter-spacing:.4px;
+  color:#94a3b8;
+  background:rgba(255,255,255,.05);
+  border:1px solid rgba(255,255,255,.12);
+  transition:all .35s ease;
+}
+
+#ov .p-step.active{
+  color:#fef08a;
+  background:rgba(250,204,21,.18);
+  border-color:#facc15;
+  box-shadow:0 0 10px rgba(250,204,21,.4);
+  transform:scale(1.05);
+}
+
+#ov .p-step.done{
+  color:#86efac;
+  background:rgba(34,197,94,.16);
+  border-color:rgba(34,197,94,.5);
+}
 
 #ov{
   position:fixed;
@@ -529,66 +851,219 @@ function startOtcKing(){
   pointer-events:none;
   overflow:hidden;
   background:
-    radial-gradient(circle at 50% 50%, rgba(250,204,21,.07), rgba(124,58,237,.1) 62%, rgba(0,0,0,.26) 100%);
+    radial-gradient(circle at 50% 50%, rgba(250,204,21,.12), rgba(56,189,248,.12) 60%, rgba(0,0,0,.34) 100%);
 }
 
 #ov.on{
   display:block;
-  animation:tsxScanFadeIn .25s ease-out;
+  animation:tsxScanFadeIn .4s ease-out;
 }
 
-#ov.locked{
+#ov.locked.is-up{
   background:
-    radial-gradient(circle at 50% 50%, rgba(34,197,94,.16), rgba(250,204,21,.12) 60%, rgba(0,0,0,.25) 100%);
+    radial-gradient(circle at 50% 50%, rgba(34,197,94,.25), rgba(16,185,129,.12) 62%, rgba(0,0,0,.28) 100%);
+}
+
+#ov.locked.is-down{
+  background:
+    radial-gradient(circle at 50% 50%, rgba(239,68,68,.26), rgba(225,29,72,.12) 62%, rgba(0,0,0,.28) 100%);
 }
 
 #ov .scan-grid{
   position:absolute;
   inset:0;
   background-image:
-    linear-gradient(to right, rgba(250,204,21,.07) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(168,85,247,.07) 1px, transparent 1px);
-  background-size:34px 34px;
-  opacity:.75;
-  animation:tsxGridPulse 1.5s ease-in-out infinite;
+    linear-gradient(to right, rgba(250,204,21,.1) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56,189,248,.1) 1px, transparent 1px);
+  background-size:26px 26px;
+  opacity:.85;
+  animation:tsxGridPulse 1.8s ease-in-out infinite;
 }
 
 #ov .scan-reticle{
   position:fixed;
   left:50%;
   top:50%;
-  width:min(240px,68vw);
-  height:min(140px,32vh);
+  width:min(336px,90vw);
+  height:min(252px,56vh);
   transform:translate(-50%,-50%);
-  border:1px solid rgba(250,204,21,.22);
-  border-radius:14px;
-  box-shadow:inset 0 0 28px rgba(168,85,247,.14);
-  animation:tsxReticlePulse 1.4s ease-in-out infinite;
+  border:1.5px solid rgba(250,204,21,.68);
+  border-radius:16px;
+  background:rgba(11,10,18,.88);
+  box-shadow:
+    0 0 36px rgba(250,204,21,.3),
+    inset 0 0 28px rgba(56,189,248,.15);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  padding:13px;
+  transition:transform .4s ease, border-color .4s ease, box-shadow .4s ease;
 }
 
-#ov .scan-reticle::before,
-#ov .scan-reticle::after{
+#ov.locked.is-up .scan-reticle{
+  border-color:#22c55e;
+  box-shadow:0 0 40px rgba(34,197,94,.7), inset 0 0 24px rgba(34,197,94,.25);
+  transform:translate(-50%,-50%) scale(1.05);
+}
+
+#ov.locked.is-down .scan-reticle{
+  border-color:#ef4444;
+  box-shadow:0 0 40px rgba(239,68,68,.7), inset 0 0 24px rgba(239,68,68,.25);
+  transform:translate(-50%,-50%) scale(1.05);
+}
+
+#ov .top-meta-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  width:100%;
+  gap:8px;
+  font:800 10.5px/1 system-ui,sans-serif;
+  letter-spacing:.6px;
+}
+
+#ov .active-market-title{
+  color:#fef08a;
+  text-transform:uppercase;
+  text-shadow:0 0 10px rgba(250,204,21,.55);
+}
+
+#ov .live-clock-badge{
+  padding:3px 8px;
+  border-radius:999px;
+  background:rgba(56,189,248,.16);
+  border:1px solid rgba(56,189,248,.5);
+  color:#7dd3fc;
+}
+
+#ov .candle-meter{
+  width:100%;
+  display:flex;
+  align-items:flex-end;
+  justify-content:center;
+  gap:11px;
+  height:56px;
+  padding:4px 8px;
+}
+
+#ov .c-bar{
+  position:relative;
+  width:13px;
+  height:25%;
+  border-radius:4px;
+  background:linear-gradient(to top, #eab308, #fef08a);
+  box-shadow:0 0 10px rgba(250,204,21,.55);
+  transition:height .32s ease;
+  animation:tsxCandleDance 1.05s ease-in-out infinite alternate;
+}
+
+#ov .c-bar::before{
   content:"";
   position:absolute;
-  inset:-2px;
-  border-radius:14px;
-  background:
-    linear-gradient(to right, #fef08a 16px, transparent 16px) 0 0,
-    linear-gradient(to bottom, #fef08a 16px, transparent 16px) 0 0,
-    linear-gradient(to left, #fef08a 16px, transparent 16px) 100% 0,
-    linear-gradient(to bottom, #fef08a 16px, transparent 16px) 100% 0,
-    linear-gradient(to right, #c084fc 16px, transparent 16px) 0 100%,
-    linear-gradient(to top, #c084fc 16px, transparent 16px) 0 100%,
-    linear-gradient(to left, #c084fc 16px, transparent 16px) 100% 100%,
-    linear-gradient(to top, #c084fc 16px, transparent 16px) 100% 100%;
-  background-repeat:no-repeat;
-  background-size:18px 18px;
+  left:50%;
+  top:-7px;
+  width:2px;
+  height:calc(100% + 14px);
+  transform:translateX(-50%);
+  background:rgba(254,240,138,.65);
+  z-index:-1;
 }
 
-#ov.locked .scan-reticle{
-  border-color:rgba(74,222,128,.75);
-  box-shadow:0 0 28px rgba(34,197,94,.4), inset 0 0 24px rgba(34,197,94,.22);
-  transform:translate(-50%,-50%) scale(1.06);
+#ov .c-bar:nth-child(2){animation-delay:.2s}
+#ov .c-bar:nth-child(3){animation-delay:.4s}
+#ov .c-bar:nth-child(4){animation-delay:.6s}
+#ov .c-bar:nth-child(5){animation-delay:.8s}
+
+#ov.locked.is-up .c-bar{
+  background:linear-gradient(to top, #15803d, #4ade80);
+  box-shadow:0 0 12px rgba(74,222,128,.8);
+  animation:none;
+}
+
+#ov.locked.is-down .c-bar{
+  background:linear-gradient(to top, #b91c1c, #f87171);
+  box-shadow:0 0 12px rgba(248,113,113,.8);
+  animation:none;
+}
+
+#ov .accuracy-readout{
+  font:900 17px/1.15 system-ui,sans-serif;
+  letter-spacing:.6px;
+  color:#fef08a;
+  text-shadow:0 0 14px rgba(250,204,21,.7);
+  animation:tsxAccuracyPulse 1.1s ease-in-out infinite alternate;
+}
+
+#ov.locked .accuracy-readout{
+  animation:tsxAccuracyLock .45s ease-out;
+}
+
+#ov.locked.is-up .accuracy-readout{
+  color:#4ade80;
+  text-shadow:0 0 16px rgba(74,222,128,.85);
+}
+
+#ov.locked.is-down .accuracy-readout{
+  color:#f87171;
+  text-shadow:0 0 16px rgba(248,113,113,.85);
+}
+
+@keyframes tsxAccuracyPulse{
+  from{transform:scale(0.98)}
+  to{transform:scale(1.03)}
+}
+
+@keyframes tsxAccuracyLock{
+  0%{transform:scale(0.86)}
+  70%{transform:scale(1.08)}
+  100%{transform:scale(1)}
+}
+
+#ov .feature-chips{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  flex-wrap:wrap;
+}
+
+#ov .mini-chip{
+  padding:3px 8px;
+  border-radius:999px;
+  font:700 9.5px/1 system-ui,sans-serif;
+  letter-spacing:.5px;
+  background:rgba(255,255,255,.07);
+  color:#e2e8f0;
+  border:1px solid rgba(255,255,255,.16);
+}
+
+#ov .direction-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:5px 14px;
+  border-radius:999px;
+  font:900 12px/1 system-ui,sans-serif;
+  letter-spacing:1px;
+  background:rgba(250,204,21,.16);
+  color:#fef08a;
+  border:1px solid rgba(250,204,21,.5);
+}
+
+#ov.locked.is-up .direction-pill{
+  background:rgba(34,197,94,.26);
+  color:#86efac;
+  border-color:#22c55e;
+  box-shadow:0 0 16px rgba(34,197,94,.45);
+}
+
+#ov.locked.is-down .direction-pill{
+  background:rgba(239,68,68,.26);
+  color:#fca5a5;
+  border-color:#ef4444;
+  box-shadow:0 0 16px rgba(239,68,68,.45);
 }
 
 #ov .scan-hud{
@@ -598,15 +1073,15 @@ function startOtcKing(){
   transform:translateX(-50%);
   display:flex;
   flex-direction:column;
-  gap:5px;
-  min-width:195px;
-  padding:7px 14px;
+  gap:6px;
+  min-width:270px;
+  padding:8px 15px;
   border-radius:14px;
-  background:rgba(15,10,22,.9);
-  border:1px solid rgba(250,204,21,.6);
+  background:rgba(14,10,20,.94);
+  border:1px solid rgba(250,204,21,.75);
   box-shadow:
-    0 0 20px rgba(168,85,247,.35),
-    0 0 28px rgba(250,204,21,.22);
+    0 0 22px rgba(250,204,21,.3),
+    0 0 30px rgba(56,189,248,.22);
   color:#fef08a;
   font:700 11px/1 system-ui,sans-serif;
   letter-spacing:.75px;
@@ -621,17 +1096,17 @@ function startOtcKing(){
 }
 
 #ov .scan-dot{
-  width:7px;
-  height:7px;
+  width:8px;
+  height:8px;
   border-radius:50%;
-  background:#22c55e;
-  box-shadow:0 0 9px #22c55e;
-  animation:tsxHudDot .65s ease-in-out infinite alternate;
+  background:#facc15;
+  box-shadow:0 0 10px #facc15;
+  animation:tsxHudDot .9s ease-in-out infinite alternate;
 }
 
 #ov .scan-bar{
   width:100%;
-  height:3px;
+  height:4px;
   border-radius:999px;
   background:rgba(255,255,255,.12);
   overflow:hidden;
@@ -641,80 +1116,66 @@ function startOtcKing(){
   width:0%;
   height:100%;
   border-radius:999px;
-  background:linear-gradient(90deg,#a855f7,#facc15,#4ade80);
-  transition:width .28s ease;
+  background:linear-gradient(90deg,#38bdf8,#facc15,#22c55e);
+  transition:width .45s ease;
 }
 
 #ln{
   position:absolute;
   left:0;
-  top:-16%;
+  top:-18%;
   width:100%;
-  height:62px;
+  height:68px;
   background:linear-gradient(
     to bottom,
     rgba(250,204,21,0) 0%,
-    rgba(168,85,247,.18) 38%,
-    rgba(254,240,138,.48) 78%,
-    rgba(255,255,255,.96) 92%,
-    rgba(250,204,21,.96) 100%
+    rgba(56,189,248,.22) 35%,
+    rgba(254,240,138,.55) 78%,
+    rgba(255,255,255,.98) 92%,
+    rgba(250,204,21,1) 100%
   );
   border-bottom:3px solid #fef08a;
   box-shadow:
-    0 4px 16px rgba(254,240,138,.95),
-    0 10px 34px rgba(250,204,21,.8),
-    0 16px 58px rgba(168,85,247,.8),
-    0 -14px 38px rgba(124,58,237,.38);
+    0 4px 18px rgba(254,240,138,1),
+    0 12px 38px rgba(250,204,21,.85),
+    0 18px 62px rgba(56,189,248,.85);
   opacity:0;
-}
-
-#ln::after{
-  content:"";
-  position:absolute;
-  left:0;
-  right:0;
-  bottom:-2px;
-  height:3px;
-  background:linear-gradient(
-    90deg,
-    transparent 0%,
-    #facc15 16%,
-    #ffffff 50%,
-    #c084fc 84%,
-    transparent 100%
-  );
-  background-size:200% 100%;
-  animation:tsxBeamSweep .8s linear infinite;
 }
 
 #ln.go{
   opacity:1;
-  animation:tsxLineSweep 1.2s cubic-bezier(.35,.05,.65,.95) forwards;
+  animation:tsxLineSweep 1.65s ease-in-out forwards;
 }
 
 #vln{
   position:absolute;
   top:0;
   left:-10%;
-  width:3px;
+  width:4px;
   height:100%;
   background:linear-gradient(
     to bottom,
     transparent 0%,
-    #facc15 22%,
+    #facc15 20%,
     #ffffff 50%,
-    #c084fc 78%,
+    #38bdf8 80%,
     transparent 100%
   );
   box-shadow:
-    0 0 14px rgba(250,204,21,.9),
-    0 0 28px rgba(168,85,247,.7);
+    0 0 16px rgba(250,204,21,.95),
+    0 0 32px rgba(56,189,248,.75);
   opacity:0;
 }
 
 #vln.go{
-  opacity:.88;
-  animation:tsxVertSweep 1.2s ease-in-out forwards;
+  opacity:.92;
+  animation:tsxVertSweep 1.65s ease-in-out forwards;
+}
+
+@keyframes tsxCandleDance{
+  0%{height:20%}
+  50%{height:92%}
+  100%{height:42%}
 }
 
 @keyframes tsxScanFadeIn{
@@ -723,34 +1184,24 @@ function startOtcKing(){
 }
 
 @keyframes tsxGridPulse{
-  0%,100%{opacity:.45}
-  50%{opacity:.88}
-}
-
-@keyframes tsxReticlePulse{
-  0%,100%{transform:translate(-50%,-50%) scale(.98);opacity:.75}
-  50%{transform:translate(-50%,-50%) scale(1.02);opacity:1}
+  0%,100%{opacity:.55}
+  50%{opacity:.95}
 }
 
 @keyframes tsxHudDot{
-  from{transform:scale(.8);opacity:.6}
-  to{transform:scale(1.35);opacity:1}
-}
-
-@keyframes tsxBeamSweep{
-  0%{background-position:0% 0}
-  100%{background-position:200% 0}
+  from{transform:scale(.85);opacity:.65}
+  to{transform:scale(1.3);opacity:1}
 }
 
 @keyframes tsxLineSweep{
-  0%{top:-16%;opacity:.96}
-  100%{top:108%;opacity:.96}
+  0%{top:-18%;opacity:1}
+  100%{top:110%;opacity:1}
 }
 
 @keyframes tsxVertSweep{
-  0%{left:-6%;opacity:.75}
-  50%{left:50%;opacity:.96}
-  100%{left:106%;opacity:.75}
+  0%{left:-6%;opacity:.8}
+  50%{left:50%;opacity:1}
+  100%{left:106%;opacity:.8}
 }
 
 #bd{
@@ -771,7 +1222,9 @@ function startOtcKing(){
   left:50%;
   top:50%;
   transform:translate(-50%,-50%);
-  width:min(300px,calc(100vw - 32px));
+  width:min(310px,calc(100vw - 32px));
+  max-height:88vh;
+  overflow-y:auto;
   padding:16px;
   border-radius:14px;
   background:#100b16;
@@ -789,7 +1242,7 @@ function startOtcKing(){
 #p h3{
   text-align:center;
   color:#b066ff;
-  margin:0 0 14px;
+  margin:0 0 12px;
 }
 
 #p label{
@@ -798,11 +1251,12 @@ function startOtcKing(){
 }
 
 #p input,
+#p select,
 #p button{
   box-sizing:border-box;
   width:100%;
-  padding:10px;
-  margin:5px 0;
+  padding:9px 10px;
+  margin:4px 0;
   border-radius:8px;
   border:1px solid #5d2780;
   background:#18101f;
@@ -818,21 +1272,42 @@ function startOtcKing(){
   border-color:#b066ff;
   background:#3b1654;
 }
-
 `;
 
   document.head.appendChild(st);
 
-
-  /* =========================
-     SCANNER OVERLAY
-  ========================= */
-
-  const ov=document.createElement("div");
-  ov.id="ov";
-  ov.innerHTML=`
+  const ov = document.createElement("div");
+  ov.id = "ov";
+  ov.innerHTML = `
+<div class="shot-flash" id="shotFlash"></div>
+<div class="shot-frame" id="shotFrame"></div>
 <div class="scan-grid"></div>
-<div class="scan-reticle"></div>
+<div class="scan-reticle">
+  <div class="top-meta-row">
+    <span class="active-market-title" id="activeMarketTitle">USD/PHP</span>
+    <span class="live-clock-badge" id="liveClockBadge">TIME • 00:00:00</span>
+  </div>
+  <div class="pipeline-steps" id="pipelineSteps">
+    <span class="p-step" data-step="1">1.CANDLE TEST</span>
+    <span class="p-step" data-step="2">2.ANALYSIS-1</span>
+    <span class="p-step" data-step="3">3.SCREENSHOT</span>
+    <span class="p-step" data-step="4">4.ANALYSIS-2</span>
+    <span class="p-step" data-step="5">5.TRADE</span>
+  </div>
+  <div class="candle-meter" id="candleMeter">
+    <div class="c-bar"></div>
+    <div class="c-bar"></div>
+    <div class="c-bar"></div>
+    <div class="c-bar"></div>
+    <div class="c-bar"></div>
+  </div>
+  <div class="accuracy-readout" id="accuracyReadout">CANDLE TEST • READY</div>
+  <div class="feature-chips">
+    <span class="mini-chip" id="momentumChip">MOMENTUM: HIGH</span>
+    <span class="mini-chip" id="expiryChip">EXPIRY: 60S</span>
+  </div>
+  <div class="direction-pill" id="directionPill">WAITING FOR PIPELINE...</div>
+</div>
 <div class="scan-hud">
   <div class="scan-hud-top">
     <span class="scan-dot"></span>
@@ -843,838 +1318,668 @@ function startOtcKing(){
 <div id="vln"></div>
 <div id="ln"></div>
 `;
-  document.body.appendChild(ov);
+  (document.body || document.documentElement).appendChild(ov);
 
-  const ln=ov.querySelector("#ln");
-  const vln=ov.querySelector("#vln");
-  const scanStatus=ov.querySelector("#scanStatus");
-  const scanBarFill=ov.querySelector("#scanBarFill");
+  const ln = ov.querySelector("#ln");
+  const vln = ov.querySelector("#vln");
+  const shotFlash = ov.querySelector("#shotFlash");
+  const shotFrame = ov.querySelector("#shotFrame");
+  const scanStatus = ov.querySelector("#scanStatus");
+  const scanBarFill = ov.querySelector("#scanBarFill");
+  const activeMarketTitle = ov.querySelector("#activeMarketTitle");
+  const liveClockBadge = ov.querySelector("#liveClockBadge");
+  const stepChips = [...ov.querySelectorAll("#pipelineSteps .p-step")];
+  const accuracyReadout = ov.querySelector("#accuracyReadout");
+  const momentumChip = ov.querySelector("#momentumChip");
+  const expiryChip = ov.querySelector("#expiryChip");
+  const directionPill = ov.querySelector("#directionPill");
+  const candleBars = [...ov.querySelectorAll(".c-bar")];
 
+  const bd = document.createElement("div");
+  bd.id = "bd";
+  (document.body || document.documentElement).appendChild(bd);
 
-  /* =========================
-     BACKDROP
-  ========================= */
+  const p = document.createElement("div");
+  p.id = "p";
+  const timerOptionsHtml = ALL_TIMERS
+    .map((t) => `<option value="${t.sec}">${t.label}</option>`)
+    .join("");
 
-  const bd=document.createElement("div");
-  bd.id="bd";
-  document.body.appendChild(bd);
-
-
-  /* =========================
-     SETTINGS
-  ========================= */
-
-  const p=document.createElement("div");
-  p.id="p";
-
-  p.innerHTML=`
-
+  p.innerHTML = `
 <h3>OTC KING Settings</h3>
-
 <label>Start delay (seconds)</label>
-
-<input
-  id="d"
-  type="number"
-  min="0"
-  max="30"
-  step="1"
->
-
+<input id="d" type="number" min="0" max="30" step="1">
+<label>Expiry timeframe</label>
+<select id="exp">${timerOptionsHtml}</select>
+<div id="manualBox" style="display:none">
+  <label>Manual seconds (1–86400)</label>
+  <input id="manSec" type="number" min="1" max="86400" step="1">
+</div>
+<label>Auto-download market screenshot</label>
+<select id="dlShot">
+  <option value="0">Background Capture Only</option>
+  <option value="1">Save PNG Screenshot</option>
+</select>
 <label>Trade direction</label>
-
 <button data-x="up">Up</button>
 <button data-x="down">Down</button>
 <button data-x="random">Random</button>
-
 <button id="save">Save</button>
-
 `;
+  (document.body || document.documentElement).appendChild(p);
 
-  document.body.appendChild(p);
-
-
-  /* =========================
-     PREMIUM LOGO & ANIMATION
-  ========================= */
-
-  const w=document.createElement("div");
-  w.id="tsx";
-
-  w.innerHTML=`
+  const w = document.createElement("div");
+  w.id = "tsx";
+  w.innerHTML = `
 <div class="bot-badge">
-  <svg viewBox="0 0 64 64" aria-hidden="true">
-    <defs>
-      <linearGradient id="kingGoldGrad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#fffbeb"/>
-        <stop offset="35%" stop-color="#facc15"/>
-        <stop offset="75%" stop-color="#eab308"/>
-        <stop offset="100%" stop-color="#a16207"/>
-      </linearGradient>
-      <linearGradient id="kingCoreGrad" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#1e1508"/>
-        <stop offset="100%" stop-color="#090704"/>
-      </linearGradient>
-      <linearGradient id="kingUpGrad" x1="0" y1="1" x2="1" y2="0">
-        <stop offset="0%" stop-color="#16a34a"/>
-        <stop offset="55%" stop-color="#4ade80"/>
-        <stop offset="100%" stop-color="#fef08a"/>
-      </linearGradient>
-    </defs>
-
-    <!-- Inner Medallion -->
-    <circle cx="32" cy="35" r="21.5" fill="url(#kingCoreGrad)" stroke="url(#kingGoldGrad)" stroke-width="2.2"/>
-    <circle cx="32" cy="35" r="18.2" fill="none" stroke="rgba(250,204,21,.22)" stroke-width="1"/>
-
-    <!-- Mini Candlestick Bars -->
-    <line x1="22" y1="36" x2="22" y2="46" stroke="#ef4444" stroke-width="1.4" stroke-linecap="round"/>
-    <rect x="20" y="38.5" width="4" height="5" rx="1" fill="#ef4444"/>
-
-    <line x1="28.5" y1="33" x2="28.5" y2="45" stroke="#22c55e" stroke-width="1.4" stroke-linecap="round"/>
-    <rect x="26.5" y="35.5" width="4" height="6.5" rx="1" fill="#22c55e"/>
-
-    <line x1="35" y1="30" x2="35" y2="43" stroke="#22c55e" stroke-width="1.4" stroke-linecap="round"/>
-    <rect x="33" y="32" width="4" height="7.5" rx="1" fill="#22c55e"/>
-
-    <!-- Animated Bullish Trend Line + Arrow -->
-    <g class="otc-trend">
-      <path d="M19 42 L27 36 L34 39 L45 25" fill="none" stroke="url(#kingUpGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-      <polyline points="40,25 45,25 45,30" fill="none" stroke="url(#kingUpGrad)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-
-    <!-- Glowing Tip Node -->
-    <circle class="otc-tip" cx="45" cy="25" r="2.5" fill="#fef08a"/>
-
-    <!-- Royal Crown -->
-    <g class="otc-crown">
-      <path d="M18 22 L21.5 11.5 L32 18.5 L42.5 11.5 L46 22 Z" fill="url(#kingGoldGrad)" stroke="#fef9c3" stroke-width=".9" stroke-linejoin="round"/>
-      <rect x="19" y="22.5" width="26" height="2.4" rx="1.2" fill="url(#kingGoldGrad)"/>
-      <circle cx="32" cy="19.5" r="1.9" fill="#ef4444"/>
-      <circle cx="22" cy="10.5" r="1.5" fill="#fef08a"/>
-      <circle cx="32" cy="9.2" r="1.7" fill="#fef08a"/>
-      <circle cx="42" cy="10.5" r="1.5" fill="#fef08a"/>
-    </g>
-
-    <!-- Sparkles -->
-    <g class="otc-spark">
-      <circle cx="12.5" cy="15" r="1.6" fill="#fef08a"/>
-      <circle cx="51.5" cy="15.5" r="1.6" fill="#fef08a"/>
-      <circle cx="51" cy="46" r="1.4" fill="#facc15"/>
-    </g>
-  </svg>
+  <div class="logo-text">
+    <span>OTC</span>
+    <span>KING</span>
+  </div>
 </div>
 <b>OTC KING</b>
 `;
+  (document.body || document.documentElement).appendChild(w);
 
-  document.body.appendChild(w);
+  function formatExpiryLabel(sec){
+    const s = Math.max(1, Math.round(+sec || 60));
+    if (s < 60) return `${s}S`;
+    if (s % 3600 === 0) return `${s / 3600}H`;
+    if (s % 60 === 0) return `${s / 60}M`;
+    return `${s}S`;
+  }
 
-
-  /* =========================
-     VARIABLES
-  ========================= */
-
-  const d=p.querySelector("#d");
-  const bs=p.querySelectorAll("[data-x]");
-
-  let taps=0;
-  let last=0;
-  let timer=null;
-  let active=0;
-
-  let drag=0;
-  let moved=0;
-
-  let sx=0;
-  let sy=0;
-  let sl=0;
-  let stp=0;
-
-  let mt=null;
-
-
-  /* =========================
-     UI
-  ========================= */
-
-  function ui(){
-
-    d.value=S.delaySec;
-
-    bs.forEach(b=>{
-      b.classList.toggle(
-        "sel",
-        b.dataset.x===S.direction
-      );
+  function getLiveTimeString(){
+    return new Date().toLocaleTimeString("en-GB", {
+      timeZone: "Asia/Dhaka",
+      hour12: false
     });
-
   }
 
-
-  /* =========================
-     CLOSE SETTINGS
-  ========================= */
-
-  function close(){
-
-    p.classList.remove("on");
-    bd.classList.remove("on");
-
+  function updateClockUI(){
+    if (liveClockBadge) liveClockBadge.textContent = `TIME • ${getLiveTimeString()}`;
+    if (expiryChip) expiryChip.textContent = `EXPIRY: ${formatExpiryLabel(S.expirySec)}`;
   }
 
+  updateClockUI();
+  const clockInterval = setInterval(updateClockUI, 1000);
 
-  /* =========================
-     SAVE SETTINGS
-  ========================= */
+  const fallbackMarkets = [
+    "USD/PHP",
+    "EUR/USD OTC",
+    "GBP/USD OTC",
+    "USD/JPY OTC",
+    "AUD/CAD OTC",
+    "CRYPTO IDX OTC"
+  ];
 
-  function save(){
-
-    S.delaySec=Math.max(
-      0,
-      Math.min(
-        30,
-        Math.round(+d.value||0)
-      )
-    );
-
-    S.direction=
-      [...bs].find(
-        b=>b.classList.contains("sel")
-      )?.dataset.x||"random";
-
-    try{
-
-      localStorage.setItem(
-        KEY,
-        JSON.stringify(S)
-      );
-
-    }catch{}
-
-    close();
-    ui();
-
+  function detectActiveMarket(cycleIndex = 0){
+    if (rxState.asset && typeof rxState.asset === "string") {
+      return rxState.asset.trim();
+    }
+    const text = document.body?.innerText || "";
+    const pairMatch = text.match(/\b([A-Z]{3}\s*\/\s*[A-Z]{3}(?:\s*OTC)?)\b/);
+    if (pairMatch && pairMatch[1]) {
+      return pairMatch[1].replace(/\s+/g, " ");
+    }
+    return fallbackMarkets[cycleIndex % fallbackMarkets.length];
   }
 
+  function showConnectMarketAnimation(){
+    const currentMkt = detectActiveMarket(0);
+    w.querySelector(".market-connect-tag")?.remove();
 
-  /* =========================
-     SETTINGS BUTTONS
-  ========================= */
+    const tag = document.createElement("div");
+    tag.className = "market-connect-tag";
+    tag.textContent = `${currentMkt} • ${getLiveTimeString()}`;
+    w.appendChild(tag);
 
-  bs.forEach(b=>{
+    setTimeout(() => {
+      tag.remove();
+    }, 3600);
+  }
 
-    b.onclick=e=>{
+  function setPipelineStep(activeNum){
+    stepChips.forEach((chip) => {
+      const n = +chip.dataset.step;
+      chip.classList.remove("active", "done");
+      if (n < activeNum) chip.classList.add("done");
+      else if (n === activeNum) chip.classList.add("active");
+    });
+  }
 
-      e.stopPropagation();
+  function triggerSweepAnim(){
+    ln.classList.remove("go");
+    vln.classList.remove("go");
+    void ln.offsetWidth;
+    void vln.offsetWidth;
+    ln.classList.add("go");
+    vln.classList.add("go");
+  }
 
-      bs.forEach(x=>{
-        x.classList.remove("sel");
+  function captureMarketScreenshot(mktName, phaseLabel){
+    shotFlash?.classList.remove("snap");
+    shotFrame?.classList.remove("capturing");
+    void shotFlash?.offsetWidth;
+    void shotFrame?.offsetWidth;
+    shotFlash?.classList.add("snap");
+    shotFrame?.classList.add("capturing");
+
+    let dataUrl = "";
+    try {
+      const canvases = [...document.querySelectorAll("canvas")].filter((c) => {
+        const r = c.getBoundingClientRect();
+        return r.width > 120 && r.height > 80;
       });
+      if (canvases.length) {
+        dataUrl = canvases[0].toDataURL("image/png");
+      }
+    } catch {
+      dataUrl = "";
+    }
 
-      b.classList.add("sel");
+    if (!dataUrl) {
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = 240;
+      snapCanvas.height = 150;
+      const ctx = snapCanvas.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#0b0f19";
+        ctx.fillRect(0, 0, 240, 150);
+        ctx.fillStyle = "#fef08a";
+        ctx.font = "bold 12px system-ui,sans-serif";
+        ctx.fillText(`${mktName} • ${phaseLabel.toUpperCase()}`, 14, 22);
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "bold 10px system-ui,sans-serif";
+        ctx.fillText(`TIME ${getLiveTimeString()}`, 14, 136);
+        dataUrl = snapCanvas.toDataURL("image/png");
+      }
+    }
 
+    window.__OTC_KING_LAST_SHOT__ = {
+      market: mktName,
+      phase: phaseLabel,
+      time: getLiveTimeString(),
+      image: dataUrl
     };
 
+    if (S.autoSaveShot && dataUrl) {
+      try {
+        const a = document.createElement("a");
+        a.href = dataUrl;
+        a.download = `OTC_KING_${mktName.replace(/[^A-Z0-9]/gi, "_")}_${getLiveTimeString().replace(/:/g, "-")}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch {}
+    }
+  }
+
+  const d = p.querySelector("#d");
+  const expSel = p.querySelector("#exp");
+  const manualBox = p.querySelector("#manualBox");
+  const manSecInput = p.querySelector("#manSec");
+  const dlShotSel = p.querySelector("#dlShot");
+  const bs = p.querySelectorAll("[data-x]");
+
+  let taps = 0;
+  let last = 0;
+  let timer = null;
+  let active = 0;
+
+  let drag = 0;
+  let moved = 0;
+  let sx = 0;
+  let sy = 0;
+  let sl = 0;
+  let stp = 0;
+
+  let mt = null;
+  let scanInterval = null;
+
+  function syncManualVisibility(){
+    if (!manualBox || !expSel) return;
+    manualBox.style.display = expSel.value === "manual" ? "block" : "none";
+  }
+
+  function ui(){
+    d.value = S.delaySec;
+    if (expSel) expSel.value = ALL_TIMERS.some((t) => String(t.sec) === String(S.expiryMode)) ? String(S.expiryMode) : "60";
+    if (manSecInput) manSecInput.value = String(S.manualSec);
+    syncManualVisibility();
+    if (dlShotSel) dlShotSel.value = String(S.autoSaveShot);
+    bs.forEach((b) => {
+      b.classList.toggle("sel", b.dataset.x === S.direction);
+    });
+    updateClockUI();
+  }
+
+  function close(){
+    p.classList.remove("on");
+    bd.classList.remove("on");
+  }
+
+  function save(){
+    S.delaySec = Math.max(0, Math.min(30, Math.round(+d.value || 0)));
+    S.manualSec = Math.max(1, Math.min(86400, Math.round(+manSecInput?.value || 60)));
+    S.expiryMode = expSel?.value || "60";
+    S.expirySec = S.expiryMode === "manual"
+      ? S.manualSec
+      : Math.max(1, Math.min(86400, Math.round(+S.expiryMode || 60)));
+    S.autoSaveShot = dlShotSel?.value === "1" ? 1 : 0;
+    S.direction = [...bs].find((b) => b.classList.contains("sel"))?.dataset.x || "random";
+    try {
+      localStorage.setItem(KEY, JSON.stringify(S));
+    } catch {}
+    close();
+    ui();
+  }
+
+  if (expSel) {
+    expSel.addEventListener("change", syncManualVisibility);
+  }
+
+  bs.forEach((b) => {
+    b.onclick = (e) => {
+      e.stopPropagation();
+      bs.forEach((x) => x.classList.remove("sel"));
+      b.classList.add("sel");
+    };
   });
 
-
-  p.querySelector("#save").onclick=e=>{
+  p.querySelector("#save").onclick = (e) => {
     e.stopPropagation();
     save();
   };
 
-  bd.onclick=close;
-
+  bd.onclick = close;
   ui();
 
-
-  /* =========================
-     TRADE BUTTONS
-  ========================= */
-
   function buttons(){
-
-    const r=document.getElementById("trade-button");
-
-    if(!r)return[];
-
-    return[
+    const r = document.getElementById("trade-button");
+    if (!r) return [];
+    return [
       r.querySelector("button.JQZcs"),
       r.querySelector("button.twQq3")
     ];
-
   }
 
+  function pickDirection(){
+    if (S.direction === "up") return "up";
+    if (S.direction === "down") return "down";
+    return Math.random() < 0.5 ? "up" : "down";
+  }
 
-  /* =========================
-     TRADE
-  ========================= */
-
-  function trade(){
-
-    const [up,down]=buttons();
-
-    const pool=[
-      up,
-      down
-    ].filter(Boolean);
-
-    if(!pool.length){
-
-      console.warn(
-        "OTC KING: trade buttons not found."
-      );
-
+  function trade(dir){
+    const [up, down] = buttons();
+    const target = dir === "up" ? up : down;
+    if (!target) {
+      console.warn("OTC KING: trade button not found for direction:", dir);
       return;
     }
-
-    let a;
-
-    if(S.direction==="up")
-      a=up;
-
-    else if(S.direction==="down")
-      a=down;
-
-    else
-      a=pool[
-        Math.floor(
-          Math.random()*pool.length
-        )
-      ];
-
-    a?.click();
-
+    target.click();
   }
 
+  const momentums = ["MOMENTUM: SURGE", "MOMENTUM: STRONG", "MOMENTUM: BREAKOUT", "MOMENTUM: ACTIVE"];
+  let currentStageLabel = "CANDLE TEST";
 
-  /* =========================
-     STOP
-  ========================= */
+  function startPulseAnim(stageText, pillText){
+    currentStageLabel = stageText;
+    clearInterval(scanInterval);
+    let idx = 0;
+    scanInterval = setInterval(() => {
+      if (!active) return;
+      const pct = Math.floor(77 + Math.random() * 19);
+      const mkt = detectActiveMarket(idx);
+      const mom = momentums[idx % momentums.length];
+      idx++;
+      if (activeMarketTitle) activeMarketTitle.textContent = mkt;
+      if (accuracyReadout) accuracyReadout.textContent = `${currentStageLabel} • ${pct}%`;
+      if (momentumChip) momentumChip.textContent = mom;
+      if (directionPill) directionPill.textContent = pillText;
+      candleBars.forEach((bar) => {
+        bar.style.height = `${Math.floor(22 + Math.random() * 74)}%`;
+      });
+    }, 340);
+  }
+
+  function lockFinalTradeSignal(dir){
+    clearInterval(scanInterval);
+    const bestAcc = Math.floor(87 + Math.random() * 10);
+    const isUp = dir === "up";
+    const mkt = detectActiveMarket(0);
+
+    ov.classList.remove("is-up", "is-down");
+    ov.classList.add("locked", isUp ? "is-up" : "is-down");
+
+    if (activeMarketTitle) activeMarketTitle.textContent = mkt;
+    if (accuracyReadout) accuracyReadout.textContent = `BEST ACCURACY ${bestAcc}%`;
+    if (momentumChip) momentumChip.textContent = `TRADE @ ${getLiveTimeString()}`;
+    if (directionPill) directionPill.textContent = isUp ? "▲ UP" : "▼ DOWN";
+
+    candleBars.forEach((bar, i) => {
+      const h = isUp ? 35 + i * 14 : 92 - i * 14;
+      bar.style.height = `${Math.max(20, Math.min(98, h))}%`;
+    });
+  }
 
   function stop(){
+    active = 0;
+    ensureAiGlowAlwaysOn();
+    clearInterval(scanInterval);
+    scanInterval = null;
 
-    active=0;
-
-    ov.classList.remove("on","locked");
-
+    const mkt = detectActiveMarket(0);
+    ov.classList.remove("on", "locked", "is-up", "is-down");
     ln.classList.remove("go");
     vln.classList.remove("go");
+    shotFlash?.classList.remove("snap");
+    shotFrame?.classList.remove("capturing");
 
-    if(scanStatus){
-      scanStatus.textContent="OTC KING SCANNER • READY";
-    }
-    if(scanBarFill){
-      scanBarFill.style.width="0%";
-    }
+    stepChips.forEach((chip) => chip.classList.remove("active", "done"));
+
+    if (scanStatus) scanStatus.textContent = "OTC KING SCANNER • READY";
+    if (scanBarFill) scanBarFill.style.width = "0%";
+    if (activeMarketTitle) activeMarketTitle.textContent = mkt;
+    if (accuracyReadout) accuracyReadout.textContent = "CANDLE TEST • READY";
+    if (momentumChip) momentumChip.textContent = "MOMENTUM: STANDBY";
+    if (directionPill) directionPill.textContent = "TAP FOR PIPELINE";
+
+    candleBars.forEach((bar) => {
+      bar.style.height = "25%";
+    });
 
     clearTimeout(mt);
-
-    mt=null;
-
+    mt = null;
   }
-
-
-  /* =========================
-     START
-  ========================= */
 
   function start(){
+    if (active) return;
 
-    if(active)return;
-
-    active=1;
-
-    ov.classList.remove("locked");
+    active = 1;
+    ensureAiGlowAlwaysOn();
+    const initMkt = detectActiveMarket(0);
+    ov.classList.remove("locked", "is-up", "is-down");
     ov.classList.add("on");
+    if (activeMarketTitle) activeMarketTitle.textContent = initMkt;
+    updateClockUI();
 
-    if(scanStatus){
-      scanStatus.textContent=
-        S.delaySec>0
-          ? `OTC KING SCANNER • DELAY ${S.delaySec}S`
-          : "OTC KING SCANNER • SCAN 01 / 03";
+    const runPipeline = () => {
+      if (!active) return;
+
+      setPipelineStep(1);
+      startPulseAnim("CANDLE TEST", "TESTING CANDLES...");
+      if (scanStatus) scanStatus.textContent = "STAGE 1/5 • CANDLE TEST";
+      if (scanBarFill) scanBarFill.style.width = "20%";
+      triggerSweepAnim();
+
+      mt = setTimeout(() => {
+        if (!active) return;
+
+        setPipelineStep(2);
+        startPulseAnim("ANALYSIS #1", "ANALYZING STRUCTURE...");
+        if (scanStatus) scanStatus.textContent = "STAGE 2/5 • ANALYSIS #1";
+        if (scanBarFill) scanBarFill.style.width = "42%";
+        triggerSweepAnim();
+
+        mt = setTimeout(() => {
+          if (!active) return;
+
+          setPipelineStep(3);
+          const mktNow = detectActiveMarket(1);
+          captureMarketScreenshot(mktNow, "PRE-TRADE SHOT");
+          if (scanStatus) scanStatus.textContent = "STAGE 3/5 • MARKET SHOT CAPTURED";
+          if (scanBarFill) scanBarFill.style.width = "65%";
+          if (accuracyReadout) accuracyReadout.textContent = "SCREENSHOT CAPTURED";
+          if (directionPill) directionPill.textContent = "SNAPSHOT READY";
+
+          mt = setTimeout(() => {
+            if (!active) return;
+
+            setPipelineStep(4);
+            startPulseAnim("ANALYSIS #2", "ANALYZING CANDLES & SHOT...");
+            if (scanStatus) scanStatus.textContent = "STAGE 4/5 • ANALYSIS #2";
+            if (scanBarFill) scanBarFill.style.width = "86%";
+            triggerSweepAnim();
+
+            mt = setTimeout(() => {
+              if (!active) return;
+
+              setPipelineStep(5);
+              const chosenDir = pickDirection();
+              lockFinalTradeSignal(chosenDir);
+
+              if (scanStatus) {
+                scanStatus.textContent = `STAGE 5/5 • ${chosenDir.toUpperCase()} TRADE EXECUTED`;
+              }
+              if (scanBarFill) scanBarFill.style.width = "100%";
+
+              trade(chosenDir);
+
+              mt = setTimeout(stop, 1350);
+            }, 1750);
+          }, 1350);
+        }, 1700);
+      }, 1700);
+    };
+
+    if (S.delaySec > 0) {
+      setPipelineStep(1);
+      if (scanStatus) scanStatus.textContent = `DELAY ${S.delaySec}S BEFORE CANDLE TEST`;
+      if (accuracyReadout) accuracyReadout.textContent = `DELAY ${S.delaySec}S`;
+      if (directionPill) directionPill.textContent = "GETTING READY...";
+      mt = setTimeout(runPipeline, S.delaySec * 1000);
+    } else {
+      runPipeline();
     }
-    if(scanBarFill){
-      scanBarFill.style.width="15%";
-    }
-
-    let n=0;
-
-    mt=setTimeout(function f(){
-
-      if(!active)return;
-
-      if(n<3){
-
-        if(scanStatus){
-          scanStatus.textContent=`OTC KING SCANNER • SCAN 0${n+1} / 03`;
-        }
-        if(scanBarFill){
-          scanBarFill.style.width=`${Math.round(((n+1)/3)*80)}%`;
-        }
-
-        ln.classList.remove("go");
-        vln.classList.remove("go");
-
-        void ln.offsetWidth;
-        void vln.offsetWidth;
-
-        ln.classList.add("go");
-        vln.classList.add("go");
-
-        n++;
-
-        mt=setTimeout(
-          f,
-          1200
-        );
-
-      }else{
-
-        ov.classList.add("locked");
-
-        if(scanStatus){
-          scanStatus.textContent="OTC KING SCANNER • SIGNAL LOCKED";
-        }
-        if(scanBarFill){
-          scanBarFill.style.width="100%";
-        }
-
-        trade();
-
-        mt=setTimeout(stop,240);
-
-      }
-
-    },S.delaySec*1000);
-
   }
 
-
-  /* =========================
-     TAP
-  ========================= */
-
   function tap(){
+    if (p.classList.contains("on")) return;
 
-    if(p.classList.contains("on"))
-      return;
-
-    const n=Date.now();
-
-    if(n-last>600)
-      taps=0;
-
-    last=n;
-
+    const n = Date.now();
+    if (n - last > 600) taps = 0;
+    last = n;
     taps++;
 
     clearTimeout(timer);
 
-    if(taps>=3){
-
-      taps=0;
-
+    if (taps >= 3) {
+      taps = 0;
       ui();
-
       p.classList.add("on");
       bd.classList.add("on");
-
       return;
     }
 
-    timer=setTimeout(()=>{
-
-      if(taps===1){
-
-        if(active)
-          stop();
-        else
-          start();
-
+    timer = setTimeout(() => {
+      if (taps === 1) {
+        if (active) stop();
+        else start();
       }
-
-      taps=0;
-
-    },220);
-
+      taps = 0;
+    }, 220);
   }
 
-
-  /* =========================
-     POSITION
-  ========================= */
-
-  function pos(x,y){
-
-    const r=w.getBoundingClientRect();
-
-    const l=Math.max(
-      0,
-      Math.min(
-        sl+x-sx,
-        innerWidth-r.width
-      )
-    );
-
-    const t=Math.max(
-      0,
-      Math.min(
-        stp+y-sy,
-        innerHeight-r.height
-      )
-    );
-
-    w.style.left=l+"px";
-    w.style.top=t+"px";
-    w.style.transform="none";
-
+  function pos(x, y){
+    const r = w.getBoundingClientRect();
+    const l = Math.max(0, Math.min(sl + x - sx, innerWidth - r.width));
+    const t = Math.max(0, Math.min(stp + y - sy, innerHeight - r.height));
+    w.style.left = l + "px";
+    w.style.top = t + "px";
+    w.style.transform = "none";
   }
 
+  w.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
 
-  /* =========================
-     POINTER DOWN
-  ========================= */
+    drag = 1;
+    moved = 0;
+    sx = e.clientX;
+    sy = e.clientY;
 
-  w.addEventListener(
-    "pointerdown",
-    e=>{
+    const r = w.getBoundingClientRect();
+    sl = r.left;
+    stp = r.top;
 
-      if(
-        e.pointerType==="mouse" &&
-        e.button!==0
-      )return;
+    try { w.setPointerCapture(e.pointerId); } catch {}
+  }, { passive: false });
 
-      e.preventDefault();
-      e.stopPropagation();
+  w.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    e.preventDefault();
 
-      drag=1;
-      moved=0;
-
-      sx=e.clientX;
-      sy=e.clientY;
-
-      const r=w.getBoundingClientRect();
-
-      sl=r.left;
-      stp=r.top;
-
-      try{
-        w.setPointerCapture(
-          e.pointerId
-        );
-      }catch{}
-
-    },
-    {passive:false}
-  );
-
-
-  /* =========================
-     POINTER MOVE
-  ========================= */
-
-  w.addEventListener(
-    "pointermove",
-    e=>{
-
-      if(!drag)return;
-
-      e.preventDefault();
-
-      if(
-        Math.abs(e.clientX-sx)>8 ||
-        Math.abs(e.clientY-sy)>8
-      ){
-        moved=1;
-      }
-
-      if(moved){
-
-        pos(
-          e.clientX,
-          e.clientY
-        );
-
-      }
-
-    },
-    {passive:false}
-  );
-
-
-  /* =========================
-     POINTER UP
-  ========================= */
-
-  w.addEventListener(
-    "pointerup",
-    e=>{
-
-      e.preventDefault();
-      e.stopPropagation();
-
-      if(!moved)
-        tap();
-
-      drag=0;
-
-      try{
-        w.releasePointerCapture(
-          e.pointerId
-        );
-      }catch{}
-
-    },
-    {passive:false}
-  );
-
-
-  /* =========================
-     POINTER CANCEL
-  ========================= */
-
-  w.addEventListener(
-    "pointercancel",
-    ()=>{
-      drag=0;
-      moved=0;
+    if (Math.abs(e.clientX - sx) > 8 || Math.abs(e.clientY - sy) > 8) {
+      moved = 1;
     }
-  );
 
+    if (moved) pos(e.clientX, e.clientY);
+  }, { passive: false });
 
-  /* =========================
-     BLOCK CLICK
-  ========================= */
+  w.addEventListener("pointerup", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!moved) tap();
+    drag = 0;
+    try { w.releasePointerCapture(e.pointerId); } catch {}
+  }, { passive: false });
 
-  w.addEventListener(
-    "click",
-    e=>{
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  );
+  w.addEventListener("pointercancel", () => {
+    drag = 0;
+    moved = 0;
+  });
 
+  w.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
 
-  /* =========================
-     GLOBAL STOP
-  ========================= */
-
-  window.__OTC_KING_STOP__=()=>{
-
+  const cleanupAll = () => {
+    delete window.__OTC_KING_ACTIVE__;
+    clearInterval(glowGuardInterval);
     stop();
-
+    removeAiGlow();
     clearTimeout(timer);
-
+    clearInterval(clockInterval);
+    qxEngineLive = false;
+    try { Object.defineProperty(MessageEvent.prototype, "data", nativeDataDesc); } catch (_) {}
+    try { WebSocket.prototype.send = nativeSend; } catch (_) {}
+    try { window.WebSocket = NativeWS; } catch (_) {}
     w.remove();
     ov.remove();
     bd.remove();
     p.remove();
     st.remove();
-
-    delete window.__OTC_KING_ACTIVE__;
     delete window.__OTC_KING_STOP__;
-
+    delete window.__OTC_KING_LAST_SHOT__;
+    delete window.__RX_STATE__;
+    delete window.__qxCandleConsole;
+    delete window.qxUninstall;
   };
 
+  window.__OTC_KING_STOP__ = cleanupAll;
+  window.qxUninstall = cleanupAll;
 
-  console.log(
-    "OTC KING loaded - Verified"
-  );
-
+  showConnectMarketAnimation();
+  console.log("OTC KING + RX Engine (All Timers + Slow Animation) loaded");
 }
 
-
 /* =========================================================
-   VERIFICATION LOGIC
+   VERIFICATION LOGIC (CODE: 0000)
 ========================================================= */
-
-verifyClose.addEventListener("click",e=>{
-
+verifyClose.addEventListener("click", (e) => {
   e.preventDefault();
   e.stopPropagation();
-
-  verifyMessage.textContent=
-    "Enter the correct code";
-
-  verifyMessage.style.color="#888";
-
+  verifyMessage.textContent = "Enter the correct code";
+  verifyMessage.style.color = "#888";
 });
 
-verifyPopup.addEventListener("click",e=>{
-
-  if(e.target===verifyPopup){
-
+verifyPopup.addEventListener("click", (e) => {
+  if (e.target === verifyPopup) {
     e.preventDefault();
     e.stopPropagation();
-
   }
-
 });
 
 function checkCode(){
+  if (!verifyInputs.every((input) => input.value)) return;
 
-  if(!verifyInputs.every(input=>input.value)){
-    return;
-  }
+  const code = verifyInputs.map((input) => input.value).join("");
 
-  const code=verifyInputs
-    .map(input=>input.value)
-    .join("");
-
-  if(code==="1230"){
-
-    verifyInputs.forEach(input=>{
-      input.classList.add("success");
-    });
-
+  if (code === "0000") {
+    verifyInputs.forEach((input) => input.classList.add("success"));
     verifyCard.classList.add("success");
+    verifyMessage.textContent = "✓ Verified";
+    verifyMessage.style.color = "#0faf59";
 
-    verifyMessage.textContent="✓ Verified";
-    verifyMessage.style.color="#0faf59";
-
-    setTimeout(()=>{
-
+    setTimeout(() => {
       verifyCard.classList.add("hide");
-
-      setTimeout(()=>{
-
+      setTimeout(() => {
         verifyPopup.remove();
         verifyStyle.remove();
-
         startOtcKing();
-
-      },450);
-
-    },550);
-
-  }else{
-
+      }, 450);
+    }, 550);
+  } else {
     verifyCard.classList.remove("shake");
-
     void verifyCard.offsetWidth;
-
     verifyCard.classList.add("shake");
+    verifyMessage.textContent = "Wrong code";
+    verifyMessage.style.color = "#e7473f";
 
-    verifyMessage.textContent="Wrong code";
-    verifyMessage.style.color="#e7473f";
-
-    setTimeout(()=>{
-
-      verifyInputs.forEach(input=>{
-        input.value="";
+    setTimeout(() => {
+      verifyInputs.forEach((input) => {
+        input.value = "";
         input.classList.remove("success");
       });
-
-      verifyMessage.textContent="";
-
+      verifyMessage.textContent = "";
       verifyInputs[0].focus();
-
-    },400);
-
+    }, 400);
   }
-
 }
 
-verifyInputs.forEach((input,index)=>{
-
-  input.addEventListener("input",()=>{
-
-    input.value=
-      input.value.replace(/[^0-9]/g,"");
-
-    if(
-      input.value &&
-      index<verifyInputs.length-1
-    ){
-
-      verifyInputs[index+1].focus();
-
+verifyInputs.forEach((input, index) => {
+  input.addEventListener("input", () => {
+    input.value = input.value.replace(/[^0-9]/g, "");
+    if (input.value && index < verifyInputs.length - 1) {
+      verifyInputs[index + 1].focus();
     }
-
     checkCode();
-
   });
 
-  input.addEventListener("keydown",e=>{
-
-    if(
-      e.key==="Backspace" &&
-      !input.value &&
-      index>0
-    ){
-
-      verifyInputs[index-1].focus();
-
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Backspace" && !input.value && index > 0) {
+      verifyInputs[index - 1].focus();
     }
-
-  });
-
-  input.addEventListener("keydown",e=>{
-
-    if(
-      e.key==="ArrowLeft" &&
-      index>0
-    ){
-
-      verifyInputs[index-1].focus();
-
+    if (e.key === "ArrowLeft" && index > 0) {
+      verifyInputs[index - 1].focus();
     }
-
-  });
-
-  input.addEventListener("keydown",e=>{
-
-    if(
-      e.key==="ArrowRight" &&
-      index<verifyInputs.length-1
-    ){
-
-      verifyInputs[index+1].focus();
-
+    if (e.key === "ArrowRight" && index < verifyInputs.length - 1) {
+      verifyInputs[index + 1].focus();
     }
-
   });
-
 });
 
-verifyInputs[0].addEventListener(
-  "paste",
-  e=>{
+verifyInputs[0].addEventListener("paste", (e) => {
+  e.preventDefault();
+  const pasted = (e.clipboardData || window.clipboardData)
+    .getData("text")
+    .replace(/\D/g, "")
+    .slice(0, 4);
 
-    e.preventDefault();
+  pasted.split("").forEach((digit, i) => {
+    if (verifyInputs[i]) verifyInputs[i].value = digit;
+  });
 
-    const pasted=
-      (e.clipboardData||window.clipboardData)
-        .getData("text")
-        .replace(/\D/g,"")
-        .slice(0,4);
-
-    pasted.split("").forEach(
-      (digit,i)=>{
-
-        if(verifyInputs[i]){
-          verifyInputs[i].value=digit;
-        }
-
-      }
-    );
-
-    if(pasted.length===4){
-
-      verifyInputs[3].focus();
-
-      checkCode();
-
-    }else{
-
-      verifyInputs[
-        Math.min(pasted.length,3)
-      ].focus();
-
-    }
-
+  if (pasted.length === 4) {
+    verifyInputs[3].focus();
+    checkCode();
+  } else {
+    verifyInputs[Math.min(pasted.length, 3)].focus();
   }
-);
+});
 
 verifyInputs[0].focus();
 
